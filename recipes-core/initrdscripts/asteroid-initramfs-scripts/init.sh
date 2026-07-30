@@ -1,145 +1,158 @@
 #! /bin/sh
+# Unified AsteroidOS initramfs init.
+#
+# All device variation is expressed through /machine.conf variables and two
+# optional hook scripts -- this file is identical on every watch:
+#
+#   /init.early    runs right after /dev is up, BEFORE any block-device or USB
+#                  access (vendor module loading, SoC USB gating, ...).
+#   /init.machine  runs after the rootfs is mounted, before switch_root
+#                  (persist/nvdata mounts, wifi MAC seeding, extra binds).
+#
+# USB debug/recovery gadget bring-up lives in /usb-gadget.sh, which picks the
+# right gadget backend at runtime from the kernel's virtual filesystems.
 
-# machine.conf should provide $sdcard_partition
 . /machine.conf
+. /usb-gadget.sh
 
-# Logging functions
-info() {
-    echo "$1" > /dev/ttyprintk
-}
-
+# ---- logging -------------------------------------------------------------
+# /dev/ttyprintk is absent when CONFIG_TTY_PRINTK=n (e.g. GKI kernels); fall
+# back to the printk ring buffer so info() is never a silent no-op.
+if [ -c /dev/ttyprintk ]; then LOGDEV=/dev/ttyprintk; else LOGDEV=/dev/kmsg; fi
+info() { echo "init: $1" > "$LOGDEV" 2>/dev/null; }
 fail() {
-    echo "Failed" > /dev/ttyprintk
-    echo "$1" > /dev/ttyprintk
-    echo "Waiting for 15 seconds before rebooting ..." > /dev/ttyprintk
-    sleep 15s
-    reboot
+    info "FAILED: $1"
+    info "Waiting 15s before rebooting ..."
+    sleep 15; reboot
 }
 
-# Populates /dev (called for /dev and /rfs/dev)
 setup_devtmpfs() {
-    mount -t devtmpfs -o mode=0755,nr_inodes=0 devtmpfs $1/dev
-
-    mkdir $1/dev/pts
-    mount -t devpts none $1/dev/pts/
-
-    test -c $1/dev/fd     || ln -sf /proc/self/fd $1/dev/fd
-    test -c $1/dev/stdin  || ln -sf fd/0 $1/dev/stdin
-    test -c $1/dev/stdout || ln -sf fd/1 $1/dev/stdout
-    test -c $1/dev/stderr || ln -sf fd/2 $1/dev/stderr
-    test -c $1/dev/socket || mkdir -m 0755 $1/dev/socket
+    mount -t devtmpfs -o mode=0755,nr_inodes=0 devtmpfs "$1/dev"
+    mkdir "$1/dev/pts"; mount -t devpts none "$1/dev/pts/"
+    test -c "$1/dev/fd"     || ln -sf /proc/self/fd "$1/dev/fd"
+    test -c "$1/dev/stdin"  || ln -sf fd/0 "$1/dev/stdin"
+    test -c "$1/dev/stdout" || ln -sf fd/1 "$1/dev/stdout"
+    test -c "$1/dev/stderr" || ln -sf fd/2 "$1/dev/stderr"
+    test -c "$1/dev/socket" || mkdir -m 0755 "$1/dev/socket"
 }
 
 info "Mounting relevant filesystems ..."
-mkdir -m 0755 /proc
-mount -t proc proc /proc
-mkdir -m 0755 /sys
-mount -t sysfs sys /sys
-mkdir -p /dev
-setup_devtmpfs ""
+mkdir -m 0755 /proc; mount -t proc proc /proc
+mkdir -m 0755 /sys;  mount -t sysfs sys /sys
+mkdir -p /dev;       setup_devtmpfs ""
 
-# Checks wether we need to start adbd for interactive debugging
-cat /proc/cmdline | grep debug-ramdisk
-if [ $? -ne 1 ] ; then
-    mkdir -p /dev/usb-ffs/adb
-    mount -t functionfs adb /dev/usb-ffs/adb
+# Cache cmdline now: the proc/sys move before switch_root frees /proc/cmdline.
+CMDLINE=$(cat /proc/cmdline 2>/dev/null)
 
-    echo 0 > /sys/class/android_usb/android0/enable
-    echo 18d1 > /sys/class/android_usb/android0/idVendor
-    echo d002 > /sys/class/android_usb/android0/idProduct
-    echo adb > /sys/class/android_usb/android0/f_ffs/aliases
-    echo ffs > /sys/class/android_usb/android0/functions
-    echo AsteroidOS > /sys/class/android_usb/android0/iManufacturer
-    echo InitRamDisk > /sys/class/android_usb/android0/iProduct
-    serial="$(cat /proc/cmdline | sed 's/.*androidboot.serialno=//' | sed 's/ .*//')"
-    echo $serial > /sys/class/android_usb/android0/iSerial
-    echo 1 > /sys/class/android_usb/android0/enable
+# ---- early machine hook (module loading, USB gating, ...) ----------------
+[ -x /init.early ] && { info "Running /init.early"; /init.early > "$LOGDEV" 2>&1; }
 
-    /usr/bin/android-gadget-setup adb
-    /usr/bin/adbd
-fi
+# ---- debug-ramdisk: interactive debug access over USB --------------------
+case "$CMDLINE" in
+  *debug-ramdisk*)
+    info "debug-ramdisk: bringing up USB debug access"
+    usb_debug_start
+    if [ "${debug_ramdisk_sticky:-0}" = "1" ]; then
+        info "debug-ramdisk: staying in initramfs, not switching root"
+        while true; do sleep 3600; done
+    fi
+    ;;
+esac
 
+# ---- splash --------------------------------------------------------------
 rotation=0
-if [ -e /etc/rotation ]; then
-    read rotation < /etc/rotation
-fi
+[ -e /etc/rotation ] && read rotation < /etc/rotation
+[ -x /usr/bin/msm-fb-refresher ] && /usr/bin/msm-fb-refresher
+/usr/bin/psplash --angle "$rotation" --no-console-switch &
 
-if [ -x /usr/bin/msm-fb-refresher ] ; then
-    /usr/bin/msm-fb-refresher
-fi
-
-/usr/bin/psplash --angle $rotation --no-console-switch &
-
-# The sdcard partition may be the rootfs itself or contain a loop file
+# ---- userdata / rootfs partition -----------------------------------------
+# sdcard_partition may be a glob (e.g. mmcblk*p29 on kernels that enumerate
+# mmcblk devices in a nondeterministic order); resolve it each iteration.
+# Unquoted set-- expands the glob, or leaves it literal (-> -e false) if unmet.
 info "Mounting sdcard..."
 mkdir -m 0777 /sdcard /loop
-
-while [ ! -e /dev/$sdcard_partition ] ; do
-    info "Waiting for $sdcard_partition..."
-    sleep 1
+while :; do
+    set -- /dev/$sdcard_partition
+    [ -e "$1" ] && break
+    info "Waiting for $sdcard_partition..."; sleep 1
 done
+SDCARD_DEV="$1"
+/sbin/fsck.ext4 -p "$SDCARD_DEV"
+mount -t auto -o rw,noatime,nodiratime "$SDCARD_DEV" /sdcard \
+    || fail "Failed to mount the sdcard. Cannot continue."
 
-/sbin/fsck.ext4 -p /dev/$sdcard_partition
-mount -t auto -o rw,noatime,nodiratime /dev/$sdcard_partition /sdcard
-[ $? -eq 0 ] || fail "Failed to mount the sdcard. Cannot continue."
-
-info "Checking for loop rootfs image on the sdcard..."
-ANDROID_MEDIA_DIR="/sdcard/media/"
-if [ -d /sdcard/media/0 ] ; then
-    ANDROID_MEDIA_DIR="/sdcard/media/0"
+# ---- optional loop-mounted rootfs image ----------------------------------
+info "Checking for a loop rootfs image on the sdcard..."
+MEDIA=/sdcard/media
+[ -d /sdcard/media/0 ]         && MEDIA=/sdcard/media/0
+[ -e /sdcard/asteroidos.ext4 ] && MEDIA=/sdcard
+BOOT_DIR=/sdcard
+if [ -e "$MEDIA/asteroidos.ext4" ]; then
+    /sbin/fsck.ext4 -p "$MEDIA/asteroidos.ext4"
+    info "Rootfs image found at $MEDIA/asteroidos.ext4; mounting it ..."
+    mount -o noatime,nodiratime,sync,rw,loop "$MEDIA/asteroidos.ext4" /loop \
+        && BOOT_DIR=/loop
 fi
 
-if [ -e /sdcard/asteroidos.ext4 ] ; then
-    ANDROID_MEDIA_DIR="/sdcard/"
+# ---- optional read-only Android partitions -------------------------------
+# Mount only what machine.conf actually declares (empty var => skipped).
+mount_ro() { # $1=partition (bare mmcblkNpM or mapper/xxx)  $2=name
+    [ -n "$1" ] || return 0
+    info "Mounting $2..."
+    mkdir -m 0777 "$BOOT_DIR/$2"
+    mount -t auto -o ro "/dev/$1" "$BOOT_DIR/$2"
+    mount --bind "$BOOT_DIR/$2" "/$2"
+}
+mount_ro "$system_partition"   system
+mount_ro "$vendor_partition"   vendor
+mount_ro "$firmware_partition" firmware
+
+# ---- optional Android boot+system partition (hal-droid WearOS devices) ----
+# Some devices keep the boot ramdisk and the /system tree on one partition.
+# Mount it ro, bind ld.config.28.txt in for hal-droid's bionic linker, and
+# surface its system/ subdir as /system. boot_mountpoint defaults to "boot"
+# (rubyfish's rootfs fstab expects "android-root").
+if [ -n "$boot_partition" ]; then
+    bm=${boot_mountpoint:-boot}
+    info "Mounting $bm (boot+system)..."
+    mkdir -m 0777 "$BOOT_DIR/$bm"
+    mount -t auto -o ro "/dev/$boot_partition" "$BOOT_DIR/$bm"
+    mount --bind /ld.config.28.txt "$BOOT_DIR/$bm/system/etc/ld.config.28.txt"
+    ln -s "/$bm/system" "$BOOT_DIR/system"
 fi
 
-BOOT_DIR="/sdcard"
-if [ -e $ANDROID_MEDIA_DIR/asteroidos.ext4 ] ; then
-    /sbin/fsck.ext4 -p $ANDROID_MEDIA_DIR/asteroidos.ext4
-    # Boots from a /sdcard/asteroidos.ext4 loop file
-    info "Rootfs image found at $ANDROID_MEDIA_DIR/asteroidos.ext4; mounting it now ..."
-    mount -o noatime,nodiratime,sync,rw,loop $ANDROID_MEDIA_DIR/asteroidos.ext4 /loop
-    [ $? -ne 0 ] || BOOT_DIR="/loop"
+# ---- recovery: rootfs not provisioned yet --------------------------------
+# When the target rootfs has no AsteroidOS marker, come up in a USB mode so the
+# user can push asteroidos.ext4. usb_debug_start is a no-op when the device has
+# no usable gadget backend, so this is safe everywhere.
+if [ ! -e "$BOOT_DIR/etc/asteroid/machine.conf" ]; then
+    info "No provisioned rootfs found -- entering recovery"
+    echo MSG "Push asteroidos.ext4 via USB" > /run/psplash_fifo 2>/dev/null
+    usb_debug_start
 fi
 
-if [ ! -e $system_partition ] ; then
-    info "Mounting system..."
-    mkdir -m 0777 $BOOT_DIR/system
-    mount -t auto -o ro /dev/$system_partition $BOOT_DIR/system
-    mount --bind $BOOT_DIR/system /system
-fi
-
-if [ ! -e $vendor_partition ] ; then
-    info "Mounting vendor..."
-    mkdir -m 0777 $BOOT_DIR/vendor
-    mount -t auto -o ro /dev/$vendor_partition $BOOT_DIR/vendor
-    mount --bind $BOOT_DIR/vendor /vendor
-fi
-
-if [ ! -e $firmware_partition ] ; then
-    info "Mounting firmware..."
-    mkdir -m 0777 $BOOT_DIR/firmware
-    mount -t auto -o ro /dev/$firmware_partition $BOOT_DIR/firmware
-    mount --bind $BOOT_DIR/firmware /firmware
-fi
-
+# ---- machine hook (extra mounts, wifi MAC, symlinks) ---------------------
 if [ -x /init.machine ]; then
-    info "Run machine specific init"
-    /init.machine $BOOT_DIR > /dev/ttyprintk
+    info "Running /init.machine"
+    /init.machine "$BOOT_DIR" > "$LOGDEV" 2>&1 || true
 fi
 
-setup_devtmpfs $BOOT_DIR
+# ---- hand over to systemd ------------------------------------------------
+setup_devtmpfs "$BOOT_DIR"
+info "Moving /proc and /sys ..."
+umount -l /proc; umount -l /sys
+mount -t proc proc "$BOOT_DIR/proc"
+mount -t sysfs sys "$BOOT_DIR/sys"
+mount -t tmpfs run "$BOOT_DIR/run"
+echo FIFO "$BOOT_DIR/run" > /run/psplash_fifo
+sleep 1   # give psplash time to recreate the FIFO
 
-info "Move the /proc and /sys filesystems..."
-umount -l /proc
-umount -l /sys
-mount -t proc proc $BOOT_DIR/proc
-mount -t sysfs sys $BOOT_DIR/sys
-mount -t tmpfs run $BOOT_DIR/run
-
-echo FIFO $BOOT_DIR/run > /run/psplash_fifo
-# We need to give psplash time to create the new named pipe.
-sleep 1
+# Never exec switch_root into a rootfs with no systemd: a failed exec makes
+# PID 1 exit and the kernel panics. Hold instead so adb/telnet stays usable.
+if [ ! -x "$BOOT_DIR/lib/systemd/systemd" ]; then
+    info "$BOOT_DIR/lib/systemd/systemd missing -- holding for USB debug"
+    while true; do sleep 60; info "waiting (rootfs not switchable)"; done
+fi
 
 info "Switching to rootfs..."
-exec switch_root -c /dev/ttyprintk $BOOT_DIR /lib/systemd/systemd
+exec switch_root -c "$LOGDEV" "$BOOT_DIR" /lib/systemd/systemd
