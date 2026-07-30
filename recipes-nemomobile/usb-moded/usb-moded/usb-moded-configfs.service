@@ -1,0 +1,26 @@
+[Unit]
+Description=usb-moded USB gadget controller
+DefaultDependencies=no
+Requires=dbus.socket
+After=local-fs.target dbus.socket
+Conflicts=shutdown.target
+
+[Service]
+Type=dbus
+TimeoutSec=15
+EnvironmentFile=-/var/lib/environment/usb-moded/*.conf
+EnvironmentFile=-/run/usb-moded/*.conf
+# configfs stack: usb-moded's configfs_probe() bails unless the gadget node
+# (/config/usb_gadget/g1) already exists, so stage the skeleton first. init_gfs
+# is idempotent; devices that also stage it earlier (e.g. via a sysinit
+# init_gfs.service) get a harmless second run here.
+ExecStartPre=/usr/bin/init_gfs
+ExecStartPre=-/bin/mkdir -p /run/systemd/boot-status/
+ExecStartPre=-/bin/touch /run/systemd/boot-status/init-done
+ExecStart=/usr/sbin/usb_moded --systemd --force-syslog $USB_MODED_ARGS
+Restart=always
+ExecReload=/bin/kill -HUP $MAINPID
+BusName=com.meego.usb_moded
+
+[Install]
+WantedBy=multi-user.target

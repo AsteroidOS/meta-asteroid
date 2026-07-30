@@ -8,12 +8,26 @@ SRC_URI = "gitsm://github.com/sailfishos/usb-moded.git;protocol=https;branch=mas
            file://0003-usb-moded-Return-success-when-already-mounted.patch \
            file://0004-usb-moded-Move-ifconfig-to-ip.patch \
            file://usb-moded.service \
+           file://usb-moded-configfs.service \
            file://com.meego.usb_moded.service \
            file://udhcp-daemon.service \
            file://usb-moded \
            file://init_ffs \
            file://init_gfs"
 SRCREV = "4b7da5afee06332ac175a5b2772a55e416756f74"
+
+# USB gadget stack this machine's kernel exposes:
+#   "android"  - legacy /sys/class/android_usb/android0 (default; the Android
+#                container's gadget driver on almost every hybris watch).
+#                usb-moded uses its sysfs branch; init_ffs sets the strings.
+#   "configfs" - mainline / GKI kernels with only the configfs gadget
+#                framework. usb-moded uses its configfs branch; init_gfs stages
+#                the g1 skeleton (usb-moded's configfs_probe() needs it to
+#                already exist) and adb_mode uses the ffs.adb function name.
+# The default reproduces the pre-existing android output byte-for-byte; machines
+# with a configfs-only kernel set USB_MODED_STACK = "configfs" in their .conf.
+USB_MODED_STACK ?= "android"
+USB_MODED_SERVICE = "${@'usb-moded-configfs.service' if d.getVar('USB_MODED_STACK') == 'configfs' else 'usb-moded.service'}"
 PR = "r1"
 PV = "+git${SRCPV}"
 
@@ -51,7 +65,7 @@ do_install:append() {
     touch ${D}/etc/udhcpd.conf
 
     install -d ${D}${systemd_system_unitdir}/multi-user.target.wants/
-    install -m 644 -D ${UNPACKDIR}/usb-moded.service ${D}${systemd_system_unitdir}/usb-moded.service
+    install -m 644 -D ${UNPACKDIR}/${USB_MODED_SERVICE} ${D}${systemd_system_unitdir}/usb-moded.service
     ln -s ../usb-moded.service ${D}${systemd_system_unitdir}/multi-user.target.wants/usb-moded.service
     install -m 644 -D ${UNPACKDIR}/udhcp-daemon.service ${D}${systemd_system_unitdir}/udhcp-daemon.service
 
@@ -71,6 +85,14 @@ do_install:append() {
     touch ${D}/var/lib/misc/udhcpd.leases
 
     touch ${D}/etc/usb-debugging-enabled
+
+    # On configfs-only kernels, adb is a FunctionFS function that must be named
+    # ffs.adb (not "adb") -- swap in the configfs adb_mode. developer_mode is
+    # unchanged: usb-moded's configfs_map_function() maps "rndis" -> rndis.rndis.
+    if [ "${USB_MODED_STACK}" = "configfs" ]; then
+        install -m 644 ${UNPACKDIR}/usb-moded/dyn-modes-configfs/adb_mode.ini \
+            ${D}/etc/usb-moded/dyn-modes/adb_mode.ini
+    fi
 }
 
 FILES:${PN} += " ${systemd_system_unitdir} /usr/share/dbus-1/services/ /var/lib/misc/udhcpd.leases"
