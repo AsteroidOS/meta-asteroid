@@ -25,8 +25,7 @@ FILES:${PN} = "/init /usb-gadget.sh /machine.conf /ld.config.28.txt \
 RDEPENDS:${PN} = "e2fsprogs-e2fsck e2fsprogs-resize2fs"
 RDEPENDS:${PN} += "psplash android-tools-adbd"
 
-S = "${WORKDIR}/sources"
-UNPACKDIR = "${S}"
+S = "${UNPACKDIR}"
 
 do_install() {
     install -m 0755 ${UNPACKDIR}/init.sh ${D}/init
