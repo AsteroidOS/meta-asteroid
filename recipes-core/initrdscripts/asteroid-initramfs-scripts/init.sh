@@ -71,11 +71,19 @@ rotation=0
 # Unquoted set-- expands the glob, or leaves it literal (-> -e false) if unmet.
 info "Mounting sdcard..."
 mkdir -m 0777 /sdcard /loop
+# If the partition does not show up within 15 s the device is probably not
+# enumerating its storage (seen on msm8226 mainline after warm reboots): bring
+# up the USB debug gadget once so the kernel log can be read, keep waiting.
+waited=0
 while :; do
     set -- /dev/$sdcard_partition
     [ -e "$1" ] && break
     info "Waiting for $sdcard_partition..."; sleep 1
+    waited=$((waited + 1))
+    [ "$waited" -eq 15 ] && { info "Storage missing after 15 s: USB debug on"; usb_debug_start; USB_DEBUG_FALLBACK=1; }
 done
+# Storage showed up after all: hand a clean gadget to the rootfs' usb-moded.
+[ "${USB_DEBUG_FALLBACK:-0}" = 1 ] && { info "Storage found, USB debug off"; usb_debug_stop; }
 SDCARD_DEV="$1"
 /sbin/fsck.ext4 -p "$SDCARD_DEV"
 mount -t auto -o rw,noatime,nodiratime "$SDCARD_DEV" /sdcard \

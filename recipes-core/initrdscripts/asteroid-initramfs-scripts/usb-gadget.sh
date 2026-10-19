@@ -84,8 +84,31 @@ _start_configfs_rndis() {
     echo rndis > $g/configs/c.1/strings/0x409/configuration
     ln -s $g/functions/rndis.usb0 $g/configs/c.1
     _udc_bind g1
-    ifconfig usb0 192.168.2.15          # host side: ifconfig <iface> 192.168.2.1
+    # the initramfs busybox only ships the ip applet
+    ip addr add 192.168.2.15/24 dev usb0
+    ip link set usb0 up
+    # hand the host 192.168.2.1 so no host-side setup is needed
+    if [ -x /usr/sbin/udhcpd ]; then
+        printf 'interface usb0\nstart 192.168.2.1\nend 192.168.2.1\nmax_leases 1\nlease_file /tmp/udhcpd.leases\nopt subnet 255.255.255.0\n' > /tmp/udhcpd.conf
+        : > /tmp/udhcpd.leases
+        udhcpd -S /tmp/udhcpd.conf
+    fi
     telnetd -F -l /bin/sh &
+}
+
+# Tear the configfs debug gadget down again (used when it was only started as
+# a fallback while waiting for storage): usb-moded in the rootfs expects an
+# empty g1 skeleton and otherwise ends up with a half-configured gadget (no
+# network, no extra functions).
+usb_debug_stop() {
+    g=/sys/kernel/config/usb_gadget/g1
+    [ -d $g ] || return 0
+    killall telnetd udhcpd 2>/dev/null
+    echo "" > $g/UDC 2>/dev/null
+    for f in $g/configs/c.1/*.usb0; do [ -L "$f" ] && rm "$f"; done
+    rmdir $g/configs/c.1/strings/0x409 $g/configs/c.1 2>/dev/null
+    for f in $g/functions/*; do [ -d "$f" ] && rmdir "$f"; done
+    rmdir $g/strings/0x409 $g 2>/dev/null
 }
 
 # Auto-detect the transport and start the appropriate gadget. No-op on devices
