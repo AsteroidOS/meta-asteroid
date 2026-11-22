@@ -1,13 +1,27 @@
 #!/bin/sh
+# Prepare the android_usb gadget that usb-moded drives. Runs right before usb-moded (it reads
+# /system/build.prop), and only when usb-moded-select found the android_usb stack.
+
+[ -r /run/usb-moded/asteroid-usb.conf ] && . /run/usb-moded/asteroid-usb.conf
+[ "$USB_MODED_STACK" = android ] || exit 0
 
 echo "0" > /sys/class/android_usb/android0/enable
 
 manufacturer="$(cat /system/build.prop | grep -o 'ro.product.manufacturer=.*' | cut -d'=' -f 2)"
 model="$(cat /system/build.prop | grep -o 'ro.product.model=.*' | cut -d'=' -f 2)"
-serial="$(cat /proc/cmdline | sed 's/.*androidboot.serialno=//' | sed 's/ .*//')"
+# Only the value: the old sed pair passed the whole command line through when the key
+# was absent. The last one: the bootloader appends its own after any the boot image carries.
+serial=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^androidboot\.serialno=//p' | tail -n 1)
+[ -z "$serial" ] && serial=$(cut -c 1-16 /etc/machine-id 2>/dev/null)
 
 echo $serial       > /sys/class/android_usb/android0/iSerial
 echo $manufacturer > /sys/class/android_usb/android0/iManufacturer
 echo $model        > /sys/class/android_usb/android0/iProduct
+
+# usb-moded writes the mode's functions ("adb") before its f_ffs/aliases, so
+# on the first adb_mode after boot "adb" would not resolve to FunctionFS yet
+# and the gadget would come up with an empty configuration.
+[ -e /sys/class/android_usb/android0/f_ffs/aliases ] &&
+    echo adb > /sys/class/android_usb/android0/f_ffs/aliases
 
 echo "1" >  /sys/class/android_usb/android0/enable

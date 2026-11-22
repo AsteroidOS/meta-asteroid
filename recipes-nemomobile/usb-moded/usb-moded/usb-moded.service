@@ -1,8 +1,8 @@
 [Unit]
 Description=usb-moded USB gadget controller
 DefaultDependencies=no
-Requires=dbus.socket
-After=local-fs.target dbus.socket
+Requires=dbus.socket usb-moded-gadget.service
+After=local-fs.target dbus.socket usb-moded-gadget.service
 Conflicts=shutdown.target
 
 [Service]
