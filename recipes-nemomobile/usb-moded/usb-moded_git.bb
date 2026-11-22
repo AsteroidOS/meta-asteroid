@@ -9,6 +9,7 @@ SRC_URI = "gitsm://github.com/sailfishos/usb-moded.git;protocol=https;branch=mas
            file://0004-usb-moded-Move-ifconfig-to-ip.patch \
            file://0006-android-Try-proc-bootconfig-for-serialno-before-fall.patch \
            file://0007-Keep-the-udev-watch-when-a-message-does-not-pass-the.patch \
+           file://0008-Wait-longer-for-the-network-interface-of-a-network-m.patch \
            file://usb-moded.service \
            file://com.meego.usb_moded.service \
            file://udhcp-daemon.service \
