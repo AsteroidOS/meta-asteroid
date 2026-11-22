@@ -1,0 +1,17 @@
+[Unit]
+Description=FunctionFS for adbd
+ConditionPathExists=/etc/usb-debugging-enabled
+ConditionPathExists=/usr/bin/adbd
+After=usb-moded-gadget.service
+Before=android-tools-adbd.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# On a configfs gadget the FunctionFS instance has to exist before it can be mounted.
+ExecStartPre=-/bin/sh -c '[ -d /sys/kernel/config/usb_gadget/g1 ] && mkdir -p /sys/kernel/config/usb_gadget/g1/functions/ffs.adb'
+# Mounted once and kept across adbd restarts and mode changes: adbd reopens ep0 on the
+# same mount. Never mount it twice: the 4.14 msm kernel (hoki) oopses on the second mount
+# of an instance instead of refusing it. Some kernels refuse the uid/gid options of
+# adbd-functionfs.sh; mount plainly then.
+ExecStart=/bin/sh -c 'mountpoint -q /dev/usb-ffs/adb || /usr/sbin/adbd-functionfs.sh || mount -t functionfs adb /dev/usb-ffs/adb'

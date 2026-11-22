@@ -1,0 +1,14 @@
+[Unit]
+Description=Find and prepare the USB gadget stack for usb-moded
+DefaultDependencies=no
+After=local-fs.target
+Before=sysinit.target usb-moded.service adbd-prepare.service android-tools-adbd.service shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/usb-moded-select
+
+[Install]
+WantedBy=sysinit.target

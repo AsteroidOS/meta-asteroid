@@ -1,0 +1,73 @@
+#!/bin/sh
+# Find out at boot which USB gadget stack this kernel offers, prepare it, and give usb-moded the
+# matching configuration, so one image works on every watch and a new port needs no setting.
+#
+# android_usb:  /sys/class/android_usb/android0 with an enable switch. init_ffs runs right before
+#               usb-moded. Network function: RNDIS when the kernel has it. Default mode: adb_mode.
+# configfs:     otherwise, when the kernel has a configfs gadget and a UDC. init_gfs prepares
+#               gadget g1 and picks the network function the kernel has (NCM, else RNDIS).
+#               Default mode: developer_mode (network and adb), or adb_mode without a network.
+#
+# android_usb is checked first: some android_usb kernels (wren, sawfish) also have the configfs
+# usb_gadget directory but no FunctionFS for it, so a configfs gadget never comes up there. The
+# configfs kernels have an android0 device too, but without an enable switch (only its state,
+# for uevents). usb-moded then finds what was prepared: g1 only exists on the configfs stack.
+#
+# Everything it writes goes to /run/usb-moded; the files in /etc/usb-moded link there.
+
+S=/usr/share/usb-moded/asteroid
+R=/run/usb-moded
+CONFIGFS=/sys/kernel/config
+
+log() { echo "usb-moded-select: $*"; }
+
+mkdir -p $R
+mountpoint -q $CONFIGFS || mount -t configfs none $CONFIGFS 2>/dev/null
+
+if [ -e /sys/class/android_usb/android0/enable ]; then
+    stack=android
+elif [ -d $CONFIGFS/usb_gadget ] && [ -n "$(ls /sys/class/udc 2>/dev/null)" ]; then
+    stack=configfs
+else
+    stack=none
+fi
+
+net=none
+case $stack in
+    configfs)
+        rm -f $R/net
+        /usr/bin/init_gfs
+        [ -r $R/net ] && net=$(cat $R/net)
+        ;;
+    android)
+        [ -d /sys/class/android_usb/android0/f_rndis ] && net=rndis
+        ;;
+esac
+
+rm -rf $R/dyn-modes $R/run
+mkdir -p $R/dyn-modes $R/run
+: > $R/20-asteroid-stack.ini
+
+if [ $stack != none ]; then
+    ln -s $S/$stack/dyn-modes/adb_mode.ini $R/dyn-modes/
+    ln -s $S/$stack/run/adb-startserver.ini $R/run/
+    cp $S/$stack/stack.ini $R/20-asteroid-stack.ini
+
+    if [ $net != none ]; then
+        case $stack-$net in
+            configfs-*)   iface=usb0 ;;
+            android-rndis) iface=rndis0 ;;
+        esac
+        sed -e "s/@NET_FUNCTION@/$net/" -e "s/@NET_IFACE@/$iface/" \
+            $S/$stack/dyn-modes/developer_mode.ini > $R/dyn-modes/developer_mode.ini
+        ln -s $S/common/run/adb-prepare-developer.ini $S/common/run/udhcpd-developer-mode.ini \
+            $S/$stack/run/adb-startserver-developer.ini $R/run/
+        # kido on asteroid#48: on configfs watches adb and the network from boot.
+        [ $stack = configfs ] && printf '\n[usbmode]\nmode = developer_mode\n' >> $R/20-asteroid-stack.ini
+    fi
+fi
+
+# Read by init_ffs, and by tools that need to know usb-moded owns the gadget.
+printf 'USB_MODED_STACK=%s\nUSB_MODED_NET=%s\n' $stack $net > $R/asteroid-usb.conf
+log "stack $stack, network $net"
+exit 0

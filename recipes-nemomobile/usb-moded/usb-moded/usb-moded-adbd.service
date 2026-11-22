@@ -1,0 +1,15 @@
+# What usb-moded's appsync starts and stops for adbd. appsync fails the whole
+# mode when a unit it starts does not exist, and some machines ship no adbd:
+# there this unit is skipped by its condition, which systemd reports as a
+# successful start.
+[Unit]
+Description=adbd for the current USB mode
+ConditionPathExists=/usr/bin/adbd
+Requires=android-tools-adbd.service
+After=android-tools-adbd.service
+PropagatesStopTo=android-tools-adbd.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/true
