@@ -1,0 +1,42 @@
+From d1f8d0e49e5698d0dbdcd00db11aedb16cc17854 Mon Sep 17 00:00:00 2001
+From: moWerk <mo@mowerk.net>
+Date: Sun, 22 Nov 2026 06:17:08 +0100
+Subject: [PATCH] Wait longer for the network interface of a network mode
+
+On android_usb kernels the network interface of an RNDIS mode (rndis0) is only
+created once the host has configured the re-enumerated gadget. usb-moded gave
+the network setup three one-second retries. Measured on sawfish (3.18,
+android_usb) behind two hub levels of a docking rig: between the gadget's
+disconnect and the host seeing it again took one to three seconds, so three
+seconds leaves no margin for a slower host or hub.
+
+Retry for up to ten seconds. A mode that is going to fail still fails, only
+later. On configfs kernels the interface exists as soon as the function is
+created, so they do not wait.
+
+Upstream-Status: Pending
+---
+ src/usb_moded-modesetting.c | 7 +++++--
+ 1 file changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/src/usb_moded-modesetting.c b/src/usb_moded-modesetting.c
+index cf9ba55..4c27af3 100644
+--- a/src/usb_moded-modesetting.c
++++ b/src/usb_moded-modesetting.c
+@@ -853,8 +853,11 @@ bool modesetting_enter_dynamic_mode(void)
+         network_down(data);
+         int error = network_up(data);
+ 
+-        /* In case of failure, retry upto 3 times */
+-        for( int i = 0; error && i < 3; ++i ) {
++        /* In case of failure, retry for up to 10 seconds. On android_usb
++         * kernels the network interface (rndis0) only exists once the host
++         * has configured the gadget, and a re-enumeration through a hub can
++         * take three seconds or more. */
++        for( int i = 0; error && i < 10; ++i ) {
+             log_warning("Retry setting up the network");
+             if( !common_msleep(1000) )
+                 break;
+-- 
+2.56.0
+
