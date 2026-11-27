@@ -11,6 +11,7 @@ SRC_URI = "gitsm://github.com/sailfishos/usb-moded.git;protocol=https;branch=mas
            file://0007-Keep-the-udev-watch-when-a-message-does-not-pass-the.patch \
            file://0008-Wait-longer-for-the-network-interface-of-a-network-m.patch \
            file://0009-android-Use-the-last-androidboot.serialno-on-the-comman.patch \
+           file://0010-udev-Let-android_usb-tracking-only-report-a-connecti.patch \
            file://usb-moded.service \
            file://com.meego.usb_moded.service \
            file://udhcp-daemon.service \
