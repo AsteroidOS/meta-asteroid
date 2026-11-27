@@ -1,0 +1,55 @@
+From c4fe810b6cb11f1dbbff6234b4948947af89f38c Mon Sep 17 00:00:00 2001
+From: moWerk <mo@mowerk.net>
+Date: Fri, 27 Nov 2026 03:05:00 +0100
+Subject: [PATCH] udev: Let android_usb tracking only report a connection
+
+With android_tracking enabled, a DISCONNECTED gadget was taken as a
+charger. But the gadget also reads DISCONNECTED while usb-moded itself
+reconfigures it, and with a FunctionFS function that lasts until adbd
+has written its descriptors again, which can take longer than the
+one second evaluation delay. A charger verdict then switches modes,
+which disconnects the gadget again.
+
+Use android_usb only as evidence of a host: CONNECTED or CONFIGURED
+still mean a pc, also where the kernel reports the usb power supply
+offline (a charging downstream port on some Asus kernels). A
+disconnected gadget is left to the power supply, as without tracking.
+
+Upstream-Status: Pending
+---
+ src/usb_moded-udev.c | 19 +++++++++++--------
+ 1 file changed, 11 insertions(+), 8 deletions(-)
+
+diff --git a/src/usb_moded-udev.c b/src/usb_moded-udev.c
+index 7977dcd..bb2d727 100644
+--- a/src/usb_moded-udev.c
++++ b/src/usb_moded-udev.c
+@@ -1109,14 +1109,17 @@ static void umudev_evaluate_state(void)
+         }
+     }
+ 
+-    if( umudev_android_state ) {
+-        if( !strcmp(umudev_android_state, "DISCONNECTED") ) {
+-            override_type = "USB_DCP";
+-        }
+-        else {
+-            override_type   = "USB";
+-            override_online = "1";
+-        }
++    /* A connected or configured gadget proves a host. A disconnected one
++     * proves nothing: the gadget also reads DISCONNECTED while usb-moded
++     * reconfigures it, and with FunctionFS that lasts until adbd has
++     * written its descriptors again, which can take longer than the
++     * evaluation delay. Taking that for a charger switches modes, which
++     * disconnects the gadget again. Leave the disconnected case to the
++     * power supply. */
++    if( umudev_android_state &&
++        strcmp(umudev_android_state, "DISCONNECTED") ) {
++        override_type   = "USB";
++        override_online = "1";
+     }
+ 
+     if( override_type && g_strcmp0(override_type, charger_type) ) {
+-- 
+2.56.0
+
