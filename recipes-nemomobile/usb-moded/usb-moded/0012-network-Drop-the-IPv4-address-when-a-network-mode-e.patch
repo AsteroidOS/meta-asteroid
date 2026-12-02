@@ -1,0 +1,42 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: moWerk <mo@mowerk.net>
+Date: Wed, 2 Dec 2026 13:50:00 +0100
+Subject: [PATCH] network: Drop the IPv4 address when a network mode ends
+
+ifconfig <iface> <address> netmask <mask> replaced the interface's
+address. Its replacement, ip addr replace, only replaces an identical
+address and adds a different one next to it, and the teardown only sets
+the link down.
+
+Where the network interface outlives the mode, the old address stays.
+On aurora the configfs ncm function stays defined in adb_mode, so usb0
+survives it. After changing the address and re-entering developer mode
+usb0 had both addresses and a route for both subnets until the next
+boot. On beluga usb0 disappears in adb_mode, which hides the problem.
+
+Flush the IPv4 address before setting the link down. IPv6 link-local
+addresses are left alone.
+
+Upstream-Status: Inappropriate [upstream usb-moded uses ifconfig]
+---
+ src/usb_moded-network.c | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/src/usb_moded-network.c b/src/usb_moded-network.c
+--- a/src/usb_moded-network.c
++++ b/src/usb_moded-network.c
+@@ -1279,6 +1279,12 @@ network_down(const modedata_t *data)
+     log_debug("iface=%s nat=%d", interface ?: "n/a", data->nat);
+ 
+     if( interface ) {
++        /* ip addr replace adds an address next to an older one, so drop
++         * the IPv4 address too. Where the interface outlives the mode
++         * (a configfs ncm function that stays defined), it would
++         * otherwise keep the old address until the next boot. */
++        snprintf(command, sizeof command,"ip -4 addr flush dev %s", interface);
++        common_system(command);
+         snprintf(command, sizeof command,"ip link set dev %s down", interface);
+         common_system(command);
+     }
+-- 
+2.56.0
