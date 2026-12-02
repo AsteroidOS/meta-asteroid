@@ -13,6 +13,7 @@ SRC_URI = "gitsm://github.com/sailfishos/usb-moded.git;protocol=https;branch=mas
            file://0009-android-Use-the-last-androidboot.serialno-on-the-comman.patch \
            file://0010-udev-Let-android_usb-tracking-only-report-a-connecti.patch \
            file://0011-appsync-Wait-for-pre-enumeration-units-to-be-up-not-.patch \
+           file://0012-network-Drop-the-IPv4-address-when-a-network-mode-e.patch \
            file://usb-moded.service \
            file://usb-moded-gadget.service \
            file://asteroid-defaults.ini \
