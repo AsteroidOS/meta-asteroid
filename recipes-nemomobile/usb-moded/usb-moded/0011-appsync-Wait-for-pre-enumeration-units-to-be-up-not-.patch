@@ -1,0 +1,224 @@
+From 9d7eea957db1866c02908ce412d55e88040fd7a5 Mon Sep 17 00:00:00 2001
+From: moWerk <mo@mowerk.net>
+Date: Fri, 27 Nov 2026 20:10:00 +0100
+Subject: [PATCH] appsync: Wait for pre-enumeration units to be up, not only
+ queued
+
+appsync started pre-enumeration units with StartUnit, which returns as
+soon as systemd has queued the job, and usb-moded went on to enumerate
+the gadget right away. A unit that has to be running before
+enumeration, such as adbd with its FunctionFS descriptors, could still
+be starting then, and the bind failed.
+
+Wait for the start job's JobRemoved signal before marking the unit
+active, on a private bus connection so the main loop's messages are
+left alone, for at most 35 s. A unit that is ready only once a
+condition holds (adbd's descriptors) can express that as a oneshot
+that finishes when the condition is met. The wait blocks the main
+loop, like the rest of a mode change.
+
+Upstream-Status: Pending
+---
+ src/usb_moded-appsync.c |   8 ++-
+ src/usb_moded-systemd.c | 132 ++++++++++++++++++++++++++++++++++++++++
+ src/usb_moded-systemd.h |   1 +
+ 3 files changed, 140 insertions(+), 1 deletion(-)
+
+diff --git a/src/usb_moded-appsync.c b/src/usb_moded-appsync.c
+index f950d35..56a0536 100644
+--- a/src/usb_moded-appsync.c
++++ b/src/usb_moded-appsync.c
+@@ -64,6 +64,9 @@ typedef struct application_t
+     int          post;     /**< marker to indicate when to start the app */
+ } application_t;
+ 
++/** How long a pre-enumeration unit's start job is waited for */
++#define APPSYNC_START_WAIT_MS 35000
++
+ /* ========================================================================= *
+  * Prototypes
+  * ========================================================================= */
+@@ -500,7 +503,10 @@ int appsync_activate_pre(const char *mode)
+             log_debug("launching pre-enum-app %s", application->name);
+             if(application->systemd)
+             {
+-                if(!systemd_control_service(application->name, SYSTEMD_START)) {
++                /* Wait for the start job: the unit has to be up before
++                 * the gadget is enumerated (e.g. adbd has to have written
++                 * its FunctionFS descriptors). */
++                if(!systemd_start_and_wait(application->name, APPSYNC_START_WAIT_MS)) {
+                     log_debug("systemd pre-enum-app %s failed", application->name);
+                     ret = 1;
+                     goto cleanup;
+diff --git a/src/usb_moded-systemd.c b/src/usb_moded-systemd.c
+index 31237fa..74159f3 100644
+--- a/src/usb_moded-systemd.c
++++ b/src/usb_moded-systemd.c
+@@ -25,6 +25,8 @@
+ 
+ #include "usb_moded-systemd.h"
+ 
++#include <stdbool.h>
++
+ #include "usb_moded-dbus-private.h"
+ #include "usb_moded-log.h"
+ 
+@@ -45,6 +47,7 @@
+  * ------------------------------------------------------------------------- */
+ 
+ gboolean systemd_control_service(const char *name, const char *method);
++gboolean systemd_start_and_wait  (const char *name, int timeout_ms);
+ gboolean systemd_control_start  (void);
+ void     systemd_control_stop   (void);
+ 
+@@ -144,6 +147,135 @@ EXIT:
+  * start/stop systemd control availability
+  * ========================================================================= */
+ 
++/** Start a systemd unit and wait until its start job has finished
++ *
++ * StartUnit returns as soon as systemd has queued the job. A unit that
++ * has to be up before the gadget is enumerated (a pre-enumeration
++ * appsync unit) is therefore waited for here: until systemd reports the
++ * job removed (JobRemoved, any result), or until the timeout.
++ *
++ * This uses a private bus connection, so the waiting does not consume
++ * messages meant for the main loop. Like the rest of a mode change it
++ * blocks the main loop while it waits.
++ *
++ * @param name        unit name
++ * @param timeout_ms  how long to wait for the job
++ *
++ * @return TRUE when the start job was queued (also when the wait timed
++ *         out, which is logged), FALSE if the unit could not be started
++ */
++gboolean
++systemd_start_and_wait(const char *name, int timeout_ms)
++{
++    LOG_REGISTER_CONTEXT;
++
++    static const char match[] =
++        "type='signal',"
++        "sender='"SYSTEMD_DBUS_SERVICE"',"
++        "path='"SYSTEMD_DBUS_PATH"',"
++        "interface='"SYSTEMD_DBUS_INTERFACE"',"
++        "member='JobRemoved'";
++
++    gboolean        ack  = FALSE;
++    bool            done = false;
++    DBusError       err  = DBUS_ERROR_INIT;
++    DBusConnection *con  = 0;
++    DBusMessage    *req  = 0;
++    DBusMessage    *rsp  = 0;
++    const char     *mode = "replace";
++    const char     *job  = 0;
++    gchar          *job_path = 0;
++
++    if( !(con = dbus_bus_get_private(DBUS_BUS_SYSTEM, &err)) ) {
++        log_err("%s: no private bus connection: %s: %s", name, err.name, err.message);
++        goto EXIT;
++    }
++    dbus_connection_set_exit_on_disconnect(con, FALSE);
++
++    /* Listen before starting, the job can finish before the reply arrives */
++    dbus_bus_add_match(con, match, &err);
++    if( dbus_error_is_set(&err) ) {
++        log_err("%s: adding JobRemoved match: %s: %s", name, err.name, err.message);
++        goto EXIT;
++    }
++
++    /* systemd emits job signals only to subscribed clients */
++    req = dbus_message_new_method_call(SYSTEMD_DBUS_SERVICE, SYSTEMD_DBUS_PATH,
++                                       SYSTEMD_DBUS_INTERFACE, "Subscribe");
++    if( !req || !(rsp = dbus_connection_send_with_reply_and_block(con, req, -1, &err)) ) {
++        log_err("%s: Subscribe failed: %s: %s", name, err.name, err.message);
++        goto EXIT;
++    }
++    dbus_message_unref(rsp), rsp = 0;
++    dbus_message_unref(req), req = 0;
++
++    req = dbus_message_new_method_call(SYSTEMD_DBUS_SERVICE, SYSTEMD_DBUS_PATH,
++                                       SYSTEMD_DBUS_INTERFACE, SYSTEMD_START);
++    if( !req || !dbus_message_append_args(req,
++                                          DBUS_TYPE_STRING, &name,
++                                          DBUS_TYPE_STRING, &mode,
++                                          DBUS_TYPE_INVALID) ) {
++        log_err("%s: failed to construct StartUnit request", name);
++        goto EXIT;
++    }
++    if( !(rsp = dbus_connection_send_with_reply_and_block(con, req, -1, &err)) ||
++        dbus_set_error_from_message(&err, rsp) ||
++        !dbus_message_get_args(rsp, &err, DBUS_TYPE_OBJECT_PATH, &job, DBUS_TYPE_INVALID) ) {
++        log_err("%s: StartUnit failed: %s: %s", name, err.name, err.message);
++        goto EXIT;
++    }
++    job_path = g_strdup(job);
++    ack = TRUE;
++
++    gint64 deadline = g_get_monotonic_time() + (gint64)timeout_ms * 1000;
++    while( !done ) {
++        DBusMessage *msg;
++        while( !done && (msg = dbus_connection_pop_message(con)) ) {
++            dbus_uint32_t id     = 0;
++            const char   *path   = 0;
++            const char   *unit   = 0;
++            const char   *result = 0;
++            if( dbus_message_is_signal(msg, SYSTEMD_DBUS_INTERFACE, "JobRemoved") &&
++                dbus_message_get_args(msg, 0,
++                                      DBUS_TYPE_UINT32, &id,
++                                      DBUS_TYPE_OBJECT_PATH, &path,
++                                      DBUS_TYPE_STRING, &unit,
++                                      DBUS_TYPE_STRING, &result,
++                                      DBUS_TYPE_INVALID) &&
++                !g_strcmp0(path, job_path) ) {
++                done = true;
++                if( g_strcmp0(result, "done") && g_strcmp0(result, "skipped") )
++                    log_warning("%s: start job ended with '%s'", name, result);
++                else
++                    log_debug("%s: start job %s", name, result);
++            }
++            dbus_message_unref(msg);
++        }
++        if( done )
++            break;
++        gint64 left = (deadline - g_get_monotonic_time()) / 1000;
++        if( left <= 0 ) {
++            log_warning("%s: start job not finished after %d ms", name, timeout_ms);
++            break;
++        }
++        if( !dbus_connection_read_write(con, (int)left) ) {
++            log_warning("%s: bus connection lost while waiting", name);
++            break;
++        }
++    }
++
++EXIT:
++    dbus_error_free(&err);
++    g_free(job_path);
++    if( rsp ) dbus_message_unref(rsp);
++    if( req ) dbus_message_unref(req);
++    if( con ) {
++        dbus_connection_close(con);
++        dbus_connection_unref(con);
++    }
++    return ack;
++}
++
+ gboolean
+ systemd_control_start(void)
+ {
+diff --git a/src/usb_moded-systemd.h b/src/usb_moded-systemd.h
+index 58cbc62..79fb7ea 100644
+--- a/src/usb_moded-systemd.h
++++ b/src/usb_moded-systemd.h
+@@ -43,6 +43,7 @@
+  * ------------------------------------------------------------------------- */
+ 
+ gboolean systemd_control_service(const char *name, const char *method);
++gboolean systemd_start_and_wait  (const char *name, int timeout_ms);
+ gboolean systemd_control_start  (void);
+ void     systemd_control_stop   (void);
+ 
+-- 
+2.56.0
+
