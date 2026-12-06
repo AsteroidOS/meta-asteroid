@@ -1,0 +1,111 @@
+From 934269c132cd38483363a5faa5f4d1703f8c520b Mon Sep 17 00:00:00 2001
+From: moWerk <mo@mowerk.net>
+Date: Sun, 6 Dec 2026 18:37:55 +0100
+Subject: [PATCH] binder: Report the network state to the GNSS HAL
+
+Pass ConnMan's online state to the HAL through IAGnssRil. The Qualcomm
+location stack on msm8909 watches downloads XTRA data only once it knows
+the network is up. HIDL 1.x HALs only.
+
+Upstream-Status: Pending
+---
+ binder/binderlocationbackend_hidl.cpp | 36 +++++++++++++++++++++++++++
+ binder/binderlocationbackend_hidl.h   |  1 +
+ hybrislocationbackend.h               |  1 +
+ hybrisprovider.cpp                    |  5 ++++
+ 4 files changed, 43 insertions(+)
+
+diff --git a/binder/binderlocationbackend_hidl.cpp b/binder/binderlocationbackend_hidl.cpp
+index 2517b3e..7b7170e 100644
+--- a/binder/binderlocationbackend_hidl.cpp
++++ b/binder/binderlocationbackend_hidl.cpp
+@@ -1264,6 +1264,42 @@ int BinderLocationBackendHidl::aGnssSetServer(
+ }
+ 
+ // AGnssRil
++void BinderLocationBackendHidl::aGnssRilUpdateNetworkState(bool connected)
++{
++    int status = 0;
++    GBinderLocalRequest *req;
++    GBinderRemoteReply *reply;
++
++    if (!m_clientAGnssRil || m_gnssInterface >= GNSS_INTERFACE_2_0) {
++        return;
++    }
++
++    /* IAGnssRil::updateNetworkState(connected, NetworkType::WIFI, roaming) */
++    req = gbinder_client_new_request(m_clientAGnssRil);
++    gbinder_local_request_append_int32(req, connected);
++    gbinder_local_request_append_int32(req, 1);
++    gbinder_local_request_append_int32(req, 0);
++    reply = gbinder_client_transact_sync_reply(m_clientAGnssRil,
++        AGNSS_RIL_UPDATE_NETWORK_STATE, req, &status);
++    if (status || !isReplySuccess(reply))
++        qWarning("AGNSS RIL update network state failed");
++    gbinder_local_request_unref(req);
++    gbinder_remote_reply_unref(reply);
++
++    /* IAGnssRil::updateNetworkAvailability(available, apn) */
++    req = gbinder_client_new_request(m_clientAGnssRil);
++    GBinderWriter writer;
++    gbinder_local_request_init_writer(req, &writer);
++    gbinder_writer_append_int32(&writer, connected);
++    gbinder_writer_append_hidl_string(&writer, "");
++    reply = gbinder_client_transact_sync_reply(m_clientAGnssRil,
++        AGNSS_RIL_UPDATE_NETWORK_AVAILABILITY, req, &status);
++    if (status || !isReplySuccess(reply))
++        qWarning("AGNSS RIL update network availability failed");
++    gbinder_local_request_unref(req);
++    gbinder_remote_reply_unref(reply);
++}
++
+ void BinderLocationBackendHidl::aGnssRilInit()
+ {
+     GBinderRemoteReply *reply;
+diff --git a/binder/binderlocationbackend_hidl.h b/binder/binderlocationbackend_hidl.h
+index 5d1d050..67e9fe9 100644
+--- a/binder/binderlocationbackend_hidl.h
++++ b/binder/binderlocationbackend_hidl.h
+@@ -63,6 +63,7 @@ public:
+ 
+     // AGnssRil
+     void aGnssRilInit();
++    void aGnssRilUpdateNetworkState(bool connected);
+ 
+ protected:
+     bool isReplySuccess(GBinderRemoteReply *reply);
+diff --git a/hybrislocationbackend.h b/hybrislocationbackend.h
+index 4ea8220..950a45f 100644
+--- a/hybrislocationbackend.h
++++ b/hybrislocationbackend.h
+@@ -142,6 +142,7 @@ public:
+ 
+     // AGnssRil
+     virtual void aGnssRilInit() = 0;
++    virtual void aGnssRilUpdateNetworkState(bool connected) { Q_UNUSED(connected) }
+ 
+ };
+ 
+diff --git a/hybrisprovider.cpp b/hybrisprovider.cpp
+index 86670aa..d1a06bb 100644
+--- a/hybrisprovider.cpp
++++ b/hybrisprovider.cpp
+@@ -253,6 +253,7 @@ HybrisProvider::HybrisProvider(QObject *parent)
+     m_backend->aGnssInit();
+     m_backend->gnssNiInit();
+     m_backend->aGnssRilInit();
++    m_backend->aGnssRilUpdateNetworkState(m_networkManager->globalState() == NetworkManager::OnlineState);
+     m_backend->gnssXtraInit();
+     m_backend->gnssDebugInit();
+ 
+@@ -898,6 +899,10 @@ void HybrisProvider::technologiesChanged()
+ 
+ void HybrisProvider::stateChanged(NetworkManager::State state)
+ {
++    qCDebug(lcGeoclueHybris) << "Network state" << state;
++    if (m_backend)
++        m_backend->aGnssRilUpdateNetworkState(state == NetworkManager::OnlineState);
++
+     if (state == NetworkManager::OnlineState && m_gpsStarted) {
+         if (m_useForcedXtraInject) {
+             gnssXtraDownloadRequest();
