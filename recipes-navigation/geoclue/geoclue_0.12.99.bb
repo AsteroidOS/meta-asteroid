@@ -21,6 +21,13 @@ SRC_URI[sha256sum] = "fe396c91cb52de4219281f4d9223156338fc03670d34700281e86d1399
 
 B = "${S}"
 
+# Drop the example provider: it serves empty positions.
+do_install:append() {
+    rm ${D}${libexecdir}/geoclue-example \
+       ${D}${datadir}/geoclue-providers/geoclue-example.provider \
+       ${D}${datadir}/dbus-1/services/org.freedesktop.Geoclue.Providers.Example.service
+}
+
 # Without this line, package is delcared a library and named libgeoclue*
 AUTO_LIBNAME_PKGS = ""
 
