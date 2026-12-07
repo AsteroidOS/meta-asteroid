@@ -1,0 +1,28 @@
+From 19bfddfd4aa8f09b009f77f220529ce51de55bdd Mon Sep 17 00:00:00 2001
+From: moWerk <mo@mowerk.net>
+Date: Mon, 7 Dec 2026 03:20:37 +0100
+Subject: [PATCH] hal: Don't change groups when not running as root
+
+Upstream-Status: Pending
+---
+ hal/hallocationbackend.cpp | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/hal/hallocationbackend.cpp b/hal/hallocationbackend.cpp
+index a594c00..3aed07c 100644
+--- a/hal/hallocationbackend.cpp
++++ b/hal/hallocationbackend.cpp
+@@ -410,6 +410,10 @@ HalLocationBackend::HalLocationBackend(QObject *parent)
+     if (result == -1)
+         qFatal("Failed to get process uids, %s", strerror(errno));
+ 
++    // Without root the provider keeps the groups of the user that started it.
++    if (effectiveUid != 0)
++        return;
++
+     gid_t supplementaryGroups[NGROUPS_MAX];
+     int numberGroups = getgroups(NGROUPS_MAX, supplementaryGroups);
+     if (numberGroups == -1)
+-- 
+2.56.0
+
