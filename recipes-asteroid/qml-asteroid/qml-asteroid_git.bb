@@ -4,8 +4,8 @@ LICENSE = "LGPL-2.1-only"
 LIC_FILES_CHKSUM = "file://COPYING;md5=1702a92c723f09e3fab3583b165a8d90"
 
 SRC_URI = "git://github.com/AsteroidOS/qml-asteroid.git;protocol=https;branch=master"
-SRCREV = "c1905485d4aa22f964273e93a62ef23c27a7754b"
-PV = "2.0+65+git"
+SRCREV = "63bf89d77c8ab05a5296a32885f520256df65614"
+PV = "2.0+67+git"
 PE = "1"
 PR = "r1"
 inherit qt6-cmake pkgconfig
