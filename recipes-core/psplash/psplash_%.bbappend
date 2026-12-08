@@ -8,7 +8,8 @@ SRC_URI += "file://psplash-colors.h \
             file://psplash-img-400-220.gif \
             file://psplash-img-280.png \
             file://psplash-img-320.png \
-            file://0001-Add-alive-animated-GIF-support.patch"
+            file://0001-Add-alive-animated-GIF-support.patch \
+            file://0002-psplash-Allow-for-moving-the-named-pipe.patch"
 
 SRCREV = "53ae74a36bf17675228552abb927d2f981940a6a"
 SPLASH_IMAGES = "file://psplash-img-320.png;outsuffix=default"

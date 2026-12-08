@@ -1,4 +1,4 @@
-From 918638c9d7665a3c39e411994d8a0a0b68f63fae Mon Sep 17 00:00:00 2001
+From 23f4d04a38c1990196640f9f52d1211dfd294df7 Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?Darrel=20Gri=C3=ABt?= <dgriet@gmail.com>
 Date: Sun, 29 Mar 2026 22:41:26 +0200
 Subject: [PATCH] Add alive animated GIF support
@@ -17,9 +17,9 @@ Signed-off-by: Darrel Griët <dgriet@gmail.com>
  psplash-alive.h |  66 +++++++
  psplash-fb.c    |   2 +-
  psplash-fb.h    |   8 +
- psplash.c       | 104 +++++++++-
+ psplash.c       | 108 +++++++++-
  psplash.h       |   7 +
- 10 files changed, 973 insertions(+), 5 deletions(-)
+ 10 files changed, 975 insertions(+), 7 deletions(-)
  create mode 100644 gifdec.c
  create mode 100644 gifdec.h
  create mode 100644 psplash-alive.c
@@ -961,7 +961,7 @@ index 16e2b20..978bdab 100644
  psplash_fb_draw_rect (PSplashFB    *fb, 
  		      int          x, 
 diff --git a/psplash.c b/psplash.c
-index 261dd1c..7546e3c 100644
+index 261dd1c..fe9939f 100644
 --- a/psplash.c
 +++ b/psplash.c
 @@ -130,11 +130,62 @@ parse_command (PSplashFB *fb, char *string)
@@ -1027,10 +1027,12 @@ index 261dd1c..7546e3c 100644
  void 
  psplash_main (PSplashFB *fb, int pipe_fd, int timeout) 
  {
-@@ -150,6 +201,15 @@ psplash_main (PSplashFB *fb, int pipe_fd, int timeout)
+@@ -150,17 +201,48 @@ psplash_main (PSplashFB *fb, int pipe_fd, int timeout)
    tv.tv_sec = timeout;
    tv.tv_usec = 0;
  
+-  FD_ZERO(&descriptors);
+-  FD_SET(pipe_fd, &descriptors);
 +#ifdef PSPLASH_ENABLE_ANIMATED_GIF
 +	struct timespec tm_current;
 +	struct timespec tm_next_frame;
@@ -1039,11 +1041,8 @@ index 261dd1c..7546e3c 100644
 +  tm_next_frame = tm_timeout = tm_current;
 +	tm_add_ms(&tm_timeout, timeout * 1000);
 +#endif
-+
-   FD_ZERO(&descriptors);
-   FD_SET(pipe_fd, &descriptors);
  
-@@ -157,10 +217,32 @@ psplash_main (PSplashFB *fb, int pipe_fd, int timeout)
+   end = command;
  
    while (1) 
      {
@@ -1051,6 +1050,9 @@ index 261dd1c..7546e3c 100644
 -	err = select(pipe_fd+1, &descriptors, NULL, NULL, &tv);
 -      else
 -	err = select(pipe_fd+1, &descriptors, NULL, NULL, NULL);
++      FD_ZERO(&descriptors);
++      FD_SET(pipe_fd, &descriptors);
++
 +#ifdef PSPLASH_ENABLE_ANIMATED_GIF
 +    if (psplash_alive_frame_has_next()) {
 +      clock_gettime(CLOCK_MONOTONIC, &tm_current);
@@ -1142,3 +1144,6 @@ index 138e49d..17ec8f6 100644
 +#endif
  
  #endif
+-- 
+2.56.0
+
