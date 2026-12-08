@@ -1,4 +1,4 @@
-From 3a92bdb69745c1ba0385f17e82b86eb8e2e81efb Mon Sep 17 00:00:00 2001
+From dc49606f99c5347e902fb0420168c9f397e35941 Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?Darrel=20Gri=C3=ABt?= <dgriet@gmail.com>
 Date: Sun, 6 Feb 2022 19:13:12 +0100
 Subject: [PATCH] psplash: Allow for moving the named pipe.
@@ -14,7 +14,7 @@ Signed-off-by: Darrel Griët <dgriet@gmail.com>
  1 file changed, 40 insertions(+), 25 deletions(-)
 
 diff --git a/psplash.c b/psplash.c
-index 011e3ab..0c04cc0 100644
+index fe9939f..c27f6b0 100644
 --- a/psplash.c
 +++ b/psplash.c
 @@ -130,6 +130,15 @@ parse_command (PSplashFB *fb, char *string)
@@ -33,7 +33,7 @@ index 011e3ab..0c04cc0 100644
  #ifdef PSPLASH_ENABLE_ANIMATED_GIF
  	else if (!strcmp(command, "ALIVE"))
  	{
-@@ -332,30 +341,6 @@ main (int argc, char** argv)
+@@ -348,30 +357,6 @@ main (int argc, char** argv)
  		exit(-1);
  #endif
  
@@ -64,10 +64,10 @@ index 011e3ab..0c04cc0 100644
    if (!disable_console_switch)
      psplash_console_switch ();
  
-@@ -420,7 +405,37 @@ main (int argc, char** argv)
+@@ -435,7 +420,37 @@ main (int argc, char** argv)
+ #ifdef PSPLASH_ENABLE_ANIMATED_GIF
  	psplash_alive_init();
  #endif
- 
 -  psplash_main (fb, pipe_fd, 0);
 +  // Override default masking of S_IWGRP | S_IWOTH
 +  // This is needed so that any user can stop psplash.
@@ -104,5 +104,5 @@ index 011e3ab..0c04cc0 100644
  #ifdef PSPLASH_ENABLE_ANIMATED_GIF
  	psplash_alive_destroy();
 -- 
-2.35.1
+2.56.0
 
