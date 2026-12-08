@@ -20,6 +20,9 @@ PV = "+git${SRCPV}"
 
 inherit pkgconfig
 
+# As in SailfishOS release builds: developer lines need notice verbosity.
+EXTRA_OEMAKE += "ENABLE_DEVEL_LOGGING=n"
+
 DEPENDS += "glib-2.0 libdsme libiphb systemd dbus-glib dbus libngf usb-moded"
 
 do_install() {
