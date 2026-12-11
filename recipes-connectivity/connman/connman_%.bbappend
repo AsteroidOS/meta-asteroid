@@ -1,6 +1,7 @@
 FILESEXTRAPATHS:prepend := "${THISDIR}/connman:"
 SRC_URI += "file://settings \
-            file://connman-dbus.conf"
+            file://connman-dbus.conf \
+            file://0001-iptables-Keep-the-xtables-options-on-the-heap.patch"
 
 do_install:append() {
     install -d ${D}/var/lib/connman/
