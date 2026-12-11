@@ -1,0 +1,1083 @@
+From 12d24a23a4e001b5ed3b3c525fbff9e89b1cb215 Mon Sep 17 00:00:00 2001
+From: Vicy-DE <maier_victor@web.de>
+Date: Fri, 11 Dec 2026 22:09:26 +0100
+Subject: [PATCH] Add blood oxygen saturation (SpO2) sensor with hybris adaptor
+
+Android has no standard sensor type for SpO2; watches that measure it
+expose a vendor specific type, such as the LifeQ sensor of the Fossil
+Gen 6 (lifeq_lel_spo2, type 65561). Add a sensor channel "spo2sensor"
+with a D-Bus interface local.Spo2Sensor and a qt-api client interface,
+built like the pressure sensor on TimedUnsigned, and a hybris adaptor
+that takes the Android sensor type from spo2/hybris_sensor_type. Without
+that setting the adaptor finds no sensor, so the sensor is off by
+default (spo2sensor=False) and devices enable it in their config.
+
+The adaptor reports the saturation in percent from data[spo2/value_index]
+(default 0) times spo2/scale (default 1) and drops values outside 1-100,
+which vendors send while there is no reading yet. Vendors also report
+running estimates while a measurement converges: with
+spo2/confidence_index set, values below spo2/min_confidence are dropped,
+and with spo2/status_index set, only values whose status is
+spo2/final_status, the result of a measurement, are reported.
+
+Upstream-Status: Pending
+Signed-off-by: Vicy-DE <maier_victor@web.de>
+---
+ adaptors/adaptors.pro                         |   1 +
+ .../hybrisspo2adaptor/hybrisspo2adaptor.cpp   | 111 ++++++++++++++++
+ .../hybrisspo2adaptor/hybrisspo2adaptor.h     |  72 +++++++++++
+ .../hybrisspo2adaptor/hybrisspo2adaptor.pro   |  13 ++
+ .../hybrisspo2adaptorplugin.cpp               |  31 +++++
+ .../hybrisspo2adaptorplugin.h                 |  35 ++++++
+ config/20-sensors-default.conf                |   3 +
+ config/sensord-hybris.conf                    |   1 +
+ qt-api/qt-api.pro                             |   2 +
+ qt-api/spo2sensor_i.cpp                       |  75 +++++++++++
+ qt-api/spo2sensor_i.h                         | 118 ++++++++++++++++++
+ sensors/sensors.pro                           |   1 +
+ sensors/spo2sensor/spo2plugin.cpp             |  50 ++++++++
+ sensors/spo2sensor/spo2plugin.h               |  41 ++++++
+ sensors/spo2sensor/spo2sensor.cpp             | 117 +++++++++++++++++
+ sensors/spo2sensor/spo2sensor.h               |  99 +++++++++++++++
+ sensors/spo2sensor/spo2sensor.pro             |  19 +++
+ sensors/spo2sensor/spo2sensor_a.cpp           |  36 ++++++
+ sensors/spo2sensor/spo2sensor_a.h             |  52 ++++++++
+ 19 files changed, 877 insertions(+)
+ create mode 100644 adaptors/hybrisspo2adaptor/hybrisspo2adaptor.cpp
+ create mode 100644 adaptors/hybrisspo2adaptor/hybrisspo2adaptor.h
+ create mode 100644 adaptors/hybrisspo2adaptor/hybrisspo2adaptor.pro
+ create mode 100644 adaptors/hybrisspo2adaptor/hybrisspo2adaptorplugin.cpp
+ create mode 100644 adaptors/hybrisspo2adaptor/hybrisspo2adaptorplugin.h
+ create mode 100644 qt-api/spo2sensor_i.cpp
+ create mode 100644 qt-api/spo2sensor_i.h
+ create mode 100644 sensors/spo2sensor/spo2plugin.cpp
+ create mode 100644 sensors/spo2sensor/spo2plugin.h
+ create mode 100644 sensors/spo2sensor/spo2sensor.cpp
+ create mode 100644 sensors/spo2sensor/spo2sensor.h
+ create mode 100644 sensors/spo2sensor/spo2sensor.pro
+ create mode 100644 sensors/spo2sensor/spo2sensor_a.cpp
+ create mode 100644 sensors/spo2sensor/spo2sensor_a.h
+
+diff --git a/adaptors/adaptors.pro b/adaptors/adaptors.pro
+index 17dd2bf..fdcff13 100644
+--- a/adaptors/adaptors.pro
++++ b/adaptors/adaptors.pro
+@@ -14,6 +14,7 @@ HYBRIS_SUBDIRS = hybrisaccelerometer \
+                  hybrisgeorotationadaptor \
+                  hybrisstepcounteradaptor \
+                  hybrishrmadaptor \
++                 hybrisspo2adaptor \
+                  hybriswristgestureadaptor
+ 
+ # split like this as Sailfish only installs hybris plugins
+diff --git a/adaptors/hybrisspo2adaptor/hybrisspo2adaptor.cpp b/adaptors/hybrisspo2adaptor/hybrisspo2adaptor.cpp
+new file mode 100644
+index 0000000..841934a
+--- /dev/null
++++ b/adaptors/hybrisspo2adaptor/hybrisspo2adaptor.cpp
+@@ -0,0 +1,111 @@
++/****************************************************************************
++**
++** Copyright (C) 2013 Jolla Ltd
++**
++** Copyright (C) 2017 Matti Lehtimäki
++**
++** $QT_BEGIN_LICENSE:LGPL$
++**
++** GNU Lesser General Public License Usage
++** Alternatively, this file may be used under the terms of the GNU Lesser
++** General Public License version 2.1 as published by the Free Software
++** Foundation and appearing in the file LICENSE.LGPL included in the
++** packaging of this file.  Please review the following information to
++** ensure the GNU Lesser General Public License version 2.1 requirements
++** will be met: http://www.gnu.org/licenses/old-licenses/lgpl-2.1.html.
++**
++** $QT_END_LICENSE$
++**
++****************************************************************************/
++
++#include <QFile>
++#include <QTextStream>
++
++#include "hybrisspo2adaptor.h"
++#include "logging.h"
++#include "datatypes/utils.h"
++#include "config.h"
++
++int HybrisSpo2Adaptor::configuredSensorType()
++{
++    return SensorFrameworkConfig::configuration()->value<int>("spo2/hybris_sensor_type", 0);
++}
++
++HybrisSpo2Adaptor::HybrisSpo2Adaptor(const QString& id) :
++    HybrisAdaptor(id, configuredSensorType())
++{
++    buffer = new DeviceAdaptorRingBuffer<TimedUnsigned>(1);
++    setAdaptedSensor("spo2", "Blood oxygen saturation in percent", buffer);
++    setDescription("Hybris SpO2");
++    powerStatePath = SensorFrameworkConfig::configuration()->value("spo2/powerstate_path").toByteArray();
++    if (!powerStatePath.isEmpty() && !QFile::exists(powerStatePath)) {
++        qCWarning(lcSensorFw) << NodeBase::id() << "Path does not exists: " << powerStatePath;
++        powerStatePath.clear();
++    }
++    // Index of the saturation in the event's data[] array.
++    valueIndex = SensorFrameworkConfig::configuration()->value<int>("spo2/value_index", 0);
++    if (valueIndex < 0 || valueIndex > 15)
++        valueIndex = 0;
++    scale = SensorFrameworkConfig::configuration()->value<float>("spo2/scale", 1);
++    if (scale <= 0)
++        scale = 1;
++    // Vendors report running estimates with a confidence.
++    confidenceIndex = SensorFrameworkConfig::configuration()->value<int>("spo2/confidence_index", -1);
++    if (confidenceIndex > 15)
++        confidenceIndex = -1;
++    minConfidence = SensorFrameworkConfig::configuration()->value<float>("spo2/min_confidence", 0);
++    // Or they mark the result of a measurement with a status.
++    statusIndex = SensorFrameworkConfig::configuration()->value<int>("spo2/status_index", -1);
++    if (statusIndex > 15)
++        statusIndex = -1;
++    finalStatus = SensorFrameworkConfig::configuration()->value<int>("spo2/final_status", 0);
++}
++
++HybrisSpo2Adaptor::~HybrisSpo2Adaptor()
++{
++    delete buffer;
++}
++
++bool HybrisSpo2Adaptor::startSensor()
++{
++    if (!(HybrisAdaptor::startSensor()))
++        return false;
++    if (isRunning() && !powerStatePath.isEmpty())
++        writeToFile(powerStatePath, "1");
++    qCInfo(lcSensorFw) << id() << "Hybris HybrisSpo2Adaptor start";
++    return true;
++}
++
++void HybrisSpo2Adaptor::stopSensor()
++{
++    HybrisAdaptor::stopSensor();
++    if (!isRunning() && !powerStatePath.isEmpty())
++        writeToFile(powerStatePath, "0");
++    qCInfo(lcSensorFw) << id() << "Hybris HybrisSpo2Adaptor stop";
++}
++
++void HybrisSpo2Adaptor::processSample(const sensors_event_t& data)
++{
++#ifdef USE_BINDER
++    const float *values = data.u.data;
++#else
++    const float *values = data.data;
++#endif
++    qCDebug(lcSensorFw) << id() << "SpO2 event" << values[0] << values[1]
++                        << values[2] << values[3];
++
++    // Vendors report 0 or values out of range while there is no reading yet.
++    const float value = values[valueIndex] * scale;
++    if (!(value >= 1.0f && value <= 100.0f))
++        return;
++    if (confidenceIndex >= 0 && values[confidenceIndex] < minConfidence)
++        return;
++    if (statusIndex >= 0 && int(values[statusIndex]) != finalStatus)
++        return;
++
++    TimedUnsigned *d = buffer->nextSlot();
++    d->timestamp_ = quint64(data.timestamp * .001);
++    d->value_ = unsigned(value + 0.5f);
++    buffer->commit();
++    buffer->wakeUpReaders();
++}
+diff --git a/adaptors/hybrisspo2adaptor/hybrisspo2adaptor.h b/adaptors/hybrisspo2adaptor/hybrisspo2adaptor.h
+new file mode 100644
+index 0000000..6e5028a
+--- /dev/null
++++ b/adaptors/hybrisspo2adaptor/hybrisspo2adaptor.h
+@@ -0,0 +1,72 @@
++/****************************************************************************
++**
++** Copyright (C) 2013 Jolla Ltd
++**
++** Copyright (C) 2017 Matti Lehtimäki
++**
++** $QT_BEGIN_LICENSE:LGPL$
++**
++** GNU Lesser General Public License Usage
++** Alternatively, this file may be used under the terms of the GNU Lesser
++** General Public License version 2.1 as published by the Free Software
++** Foundation and appearing in the file LICENSE.LGPL included in the
++** packaging of this file.  Please review the following information to
++** ensure the GNU Lesser General Public License version 2.1 requirements
++** will be met: http://www.gnu.org/licenses/old-licenses/lgpl-2.1.html.
++**
++** $QT_END_LICENSE$
++**
++****************************************************************************/
++
++#ifndef HYBRISSPO2ADAPTOR_H
++#define HYBRISSPO2ADAPTOR_H
++#include "hybrisadaptor.h"
++
++#include <QString>
++#include <QStringList>
++#include <linux/input.h>
++#include "datatypes/timedunsigned.h"
++#include "deviceadaptorringbuffer.h"
++#include <QTime>
++
++/**
++ * @brief Adaptor for a hybris blood oxygen saturation (SpO2) sensor.
++ *
++ * Android has no standard sensor type for SpO2, so vendors expose it as a
++ * private type. Set its number with spo2/hybris_sensor_type; without it the
++ * adaptor finds no sensor. Provides the saturation in percent from
++ * data[spo2/value_index] times spo2/scale. With spo2/confidence_index set,
++ * values with a confidence below spo2/min_confidence are dropped; with
++ * spo2/status_index set, only values whose status is spo2/final_status.
++ */
++class HybrisSpo2Adaptor : public HybrisAdaptor
++{
++    Q_OBJECT
++
++public:
++    static DeviceAdaptor* factoryMethod(const QString& id) {
++        return new HybrisSpo2Adaptor(id);
++    }
++    HybrisSpo2Adaptor(const QString& id);
++    ~HybrisSpo2Adaptor();
++
++    bool startSensor();
++    void stopSensor();
++
++    static int configuredSensorType();
++
++protected:
++    void processSample(const sensors_event_t& data);
++
++private:
++    DeviceAdaptorRingBuffer<TimedUnsigned>* buffer;
++    QByteArray powerStatePath;
++    int valueIndex;
++    float scale;
++    int confidenceIndex;
++    float minConfidence;
++    int statusIndex;
++    int finalStatus;
++
++};
++#endif
+diff --git a/adaptors/hybrisspo2adaptor/hybrisspo2adaptor.pro b/adaptors/hybrisspo2adaptor/hybrisspo2adaptor.pro
+new file mode 100644
+index 0000000..3d3a352
+--- /dev/null
++++ b/adaptors/hybrisspo2adaptor/hybrisspo2adaptor.pro
+@@ -0,0 +1,13 @@
++TARGET       = hybrisspo2adaptor
++
++HEADERS += hybrisspo2adaptor.h \
++           hybrisspo2adaptorplugin.h
++
++SOURCES += hybrisspo2adaptor.cpp \
++           hybrisspo2adaptorplugin.cpp
++LIBS+= -L../../core -lhybrissensorfw-qt$${QT_MAJOR_VERSION}
++
++include( ../adaptor-config.pri )
++config_hybris {
++    PKGCONFIG += android-headers
++}
+diff --git a/adaptors/hybrisspo2adaptor/hybrisspo2adaptorplugin.cpp b/adaptors/hybrisspo2adaptor/hybrisspo2adaptorplugin.cpp
+new file mode 100644
+index 0000000..910d2a7
+--- /dev/null
++++ b/adaptors/hybrisspo2adaptor/hybrisspo2adaptorplugin.cpp
+@@ -0,0 +1,31 @@
++/****************************************************************************
++**
++** Copyright (C) 2013 Jolla Ltd
++**
++** Copyright (C) 2017 Matti Lehtimäki
++**
++** $QT_BEGIN_LICENSE:LGPL$
++**
++** GNU Lesser General Public License Usage
++** Alternatively, this file may be used under the terms of the GNU Lesser
++** General Public License version 2.1 as published by the Free Software
++** Foundation and appearing in the file LICENSE.LGPL included in the
++** packaging of this file.  Please review the following information to
++** ensure the GNU Lesser General Public License version 2.1 requirements
++** will be met: http://www.gnu.org/licenses/old-licenses/lgpl-2.1.html.
++**
++** $QT_END_LICENSE$
++**
++****************************************************************************/
++
++#include "hybrisspo2adaptorplugin.h"
++#include "hybrisspo2adaptor.h"
++#include "sensormanager.h"
++#include "logging.h"
++
++void HybrisSpo2AdaptorPlugin::Register(class Loader&)
++{
++    qCInfo(lcSensorFw) << "registering hybrisspo2adaptor";
++    SensorManager& sm = SensorManager::instance();
++    sm.registerDeviceAdaptor<HybrisSpo2Adaptor>("spo2adaptor");
++}
+diff --git a/adaptors/hybrisspo2adaptor/hybrisspo2adaptorplugin.h b/adaptors/hybrisspo2adaptor/hybrisspo2adaptorplugin.h
+new file mode 100644
+index 0000000..7a4a805
+--- /dev/null
++++ b/adaptors/hybrisspo2adaptor/hybrisspo2adaptorplugin.h
+@@ -0,0 +1,35 @@
++/****************************************************************************
++**
++** Copyright (C) 2013 Jolla Ltd
++**
++** Copyright (C) 2017 Matti Lehtimäki
++**
++** $QT_BEGIN_LICENSE:LGPL$
++**
++** GNU Lesser General Public License Usage
++** Alternatively, this file may be used under the terms of the GNU Lesser
++** General Public License version 2.1 as published by the Free Software
++** Foundation and appearing in the file LICENSE.LGPL included in the
++** packaging of this file.  Please review the following information to
++** ensure the GNU Lesser General Public License version 2.1 requirements
++** will be met: http://www.gnu.org/licenses/old-licenses/lgpl-2.1.html.
++**
++** $QT_END_LICENSE$
++**
++****************************************************************************/
++
++#ifndef HYBRISSPO2ADAPTORPLUGIN_H
++#define HYBRISSPO2ADAPTORPLUGIN_H
++
++#include "plugin.h"
++
++class HybrisSpo2AdaptorPlugin : public Plugin
++{
++    Q_OBJECT
++    Q_PLUGIN_METADATA(IID "com.nokia.SensorService.Plugin/1.0")
++
++private:
++    void Register(class Loader& l);
++};
++
++#endif
+diff --git a/config/20-sensors-default.conf b/config/20-sensors-default.conf
+index a51e81e..60a823e 100644
+--- a/config/20-sensors-default.conf
++++ b/config/20-sensors-default.conf
+@@ -43,6 +43,9 @@ pressuresensor=True
+ rotationsensor=True
+ stepcountersensor=True
+ hrmsensor=True
++# SpO2 sensors use a vendor specific Android sensor type: a device that has
++# one enables spo2sensor and sets spo2/hybris_sensor_type.
++spo2sensor=False
+ wristgesturesensor=True
+ 
+ ; To avoid revisiting config files for all old ports in the future, the
+diff --git a/config/sensord-hybris.conf b/config/sensord-hybris.conf
+index 2a734c9..ae189cd 100644
+--- a/config/sensord-hybris.conf
++++ b/config/sensord-hybris.conf
+@@ -9,6 +9,7 @@ stepcounteradaptor = hybrisstepcounteradaptor
+ pressureadaptor = hybrispressureadaptor
+ wakeupadaptor = hybriswakeupadaptor
+ hrmadaptor = hybrishrmadaptor
++spo2adaptor = hybrisspo2adaptor
+ wristgestureadaptor = hybriswristgestureadaptor
+ 
+ [magnetometer]
+diff --git a/qt-api/qt-api.pro b/qt-api/qt-api.pro
+index 2e331d6..ed710a3 100644
+--- a/qt-api/qt-api.pro
++++ b/qt-api/qt-api.pro
+@@ -21,6 +21,7 @@ SOURCES += sensormanagerinterface.cpp \
+     lidsensor_i.cpp \
+     humiditysensor_i.cpp \
+     pressuresensor_i.cpp \
++    spo2sensor_i.cpp \
+     temperaturesensor_i.cpp \
+     stepcountersensor_i.cpp \
+     hrmsensor_i.cpp
+@@ -41,6 +42,7 @@ HEADERS += sensormanagerinterface.h \
+     lidsensor_i.h \
+     humiditysensor_i.h \
+     pressuresensor_i.h \
++    spo2sensor_i.h \
+     temperaturesensor_i.h \
+     stepcountersensor_i.h \
+     hrmsensor_i.h
+diff --git a/qt-api/spo2sensor_i.cpp b/qt-api/spo2sensor_i.cpp
+new file mode 100644
+index 0000000..a46c7fe
+--- /dev/null
++++ b/qt-api/spo2sensor_i.cpp
+@@ -0,0 +1,75 @@
++/**
++   @file spo2sensor_i.cpp
++   @brief Interface for Spo2Sensor
++
++   <p>
++   Copyright (C) 2016 Canonical LTD.
++
++   @author Lorn Potter <lorn.potter@canonical.com>
++
++   This file is part of Sensorfw.
++
++   Sensord is free software; you can redistribute it and/or modify
++   it under the terms of the GNU Lesser General Public License
++   version 2.1 as published by the Free Software Foundation.
++
++   Sensord is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with Sensord.  If not, see <http://www.gnu.org/licenses/>.
++   </p>
++ */
++
++#include "sensormanagerinterface.h"
++#include "spo2sensor_i.h"
++#include "socketreader.h"
++
++const char* Spo2SensorChannelInterface::staticInterfaceName = "local.Spo2Sensor";
++
++AbstractSensorChannelInterface* Spo2SensorChannelInterface::factoryMethod(const QString& id, int sessionId)
++{
++    return new Spo2SensorChannelInterface(OBJECT_PATH + "/" + id, sessionId);
++}
++
++Spo2SensorChannelInterface::Spo2SensorChannelInterface(const QString& path, int sessionId)
++    : AbstractSensorChannelInterface(path, Spo2SensorChannelInterface::staticInterfaceName, sessionId)
++{
++}
++
++const Spo2SensorChannelInterface* Spo2SensorChannelInterface::listenInterface(const QString& id)
++{
++    return dynamic_cast<const Spo2SensorChannelInterface*> (interface(id));
++}
++
++Spo2SensorChannelInterface* Spo2SensorChannelInterface::controlInterface(const QString& id)
++{
++    return interface(id);
++}
++
++Spo2SensorChannelInterface* Spo2SensorChannelInterface::interface(const QString& id)
++{
++    SensorManagerInterface& sm = SensorManagerInterface::instance();
++    if (!sm.registeredAndCorrectClassName(id, Spo2SensorChannelInterface::staticMetaObject.className())) {
++        return nullptr;
++    }
++
++    return dynamic_cast<Spo2SensorChannelInterface*>(sm.interface(id));
++}
++
++bool Spo2SensorChannelInterface::dataReceivedImpl()
++{
++    QVector<TimedUnsigned> values;
++    if (!read<TimedUnsigned>(values))
++        return false;
++    foreach (const TimedUnsigned& data, values)
++        emit spo2Changed(data);
++    return true;
++}
++
++Unsigned Spo2SensorChannelInterface::spo2()
++{
++    return getAccessor<Unsigned>("spo2");
++}
+diff --git a/qt-api/spo2sensor_i.h b/qt-api/spo2sensor_i.h
+new file mode 100644
+index 0000000..908c94e
+--- /dev/null
++++ b/qt-api/spo2sensor_i.h
+@@ -0,0 +1,118 @@
++/**
++   @file spo2sensor_i.h
++   @brief Interface for Spo2Sensor
++
++   <p>
++   Copyright (C) 2016 Canonical LTD.
++
++   @author Lorn Potter <lorn.potter@canonical.com>
++
++   This file is part of Sensorfw.
++
++   Sensord is free software; you can redistribute it and/or modify
++   it under the terms of the GNU Lesser General Public License
++   version 2.1 as published by the Free Software Foundation.
++
++   Sensord is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with Sensord.  If not, see <http://www.gnu.org/licenses/>.
++   </p>
++ */
++
++#ifndef SPO2SENSOR_I_H
++#define SPO2SENSOR_I_H
++
++#include <QtDBus/QtDBus>
++
++#include "datatypes/unsigned.h"
++#include "abstractsensor_i.h"
++
++/**
++ * Client interface for accessing the blood oxygen saturation sensor.
++ * Provides signal on each new saturation value in percent.
++ * Previous measured saturation can be queried any time. Provided
++ * values are in \e pascals.
++ */
++class Spo2SensorChannelInterface : public AbstractSensorChannelInterface
++{
++    Q_OBJECT
++    Q_DISABLE_COPY(Spo2SensorChannelInterface)
++    Q_PROPERTY(Unsigned spo2 READ spo2 NOTIFY spo2Changed)
++
++public:
++    /**
++     * Name of the D-Bus interface for this class.
++     */
++    static const char* staticInterfaceName;
++
++    /**
++     * Create new instance of the class.
++     *
++     * @param id Sensor ID.
++     * @param sessionId Session ID.
++     * @return Pointer to new instance of the class.
++     */
++    static AbstractSensorChannelInterface* factoryMethod(const QString& id, int sessionId);
++
++    /**
++     * Get latest blood oxygen saturation from sensor daemon.
++     *
++     * @return saturation in percent.
++     */
++    Unsigned spo2();
++
++    /**
++     * Constructor.
++     *
++     * @param path      path.
++     * @param sessionId session ID.
++     */
++    Spo2SensorChannelInterface(const QString& path, int sessionId);
++
++    /**
++     * Request a listening interface to the sensor.
++     *
++     * @param id sensor ID.
++     * @return Pointer to interface, or NULL on failure.
++     * @deprecated use interface(const QString&) instead.
++     */
++    static const Spo2SensorChannelInterface* listenInterface(const QString& id);
++
++    /**
++     * Request a control interface to the sensor.
++     *
++     * @param id sensor ID.
++     * @return Pointer to interface, or NULL on failure.
++     * @deprecated use interface(const QString&) instead.
++     */
++    static Spo2SensorChannelInterface* controlInterface(const QString& id);
++
++    /**
++     * Request an interface to the sensor.
++     *
++     * @param id sensor ID.
++     * @return Pointer to interface, or NULL on failure.
++     */
++    static Spo2SensorChannelInterface* interface(const QString& id);
++
++protected:
++    virtual bool dataReceivedImpl();
++
++Q_SIGNALS:
++    /**
++     * Sent when a new saturation value has been measured.
++     *
++     * @param value saturation in percent.
++     */
++    void spo2Changed(const Unsigned& value);
++};
++
++namespace local {
++  typedef ::Spo2SensorChannelInterface Spo2Sensor;
++}
++
++#endif
+diff --git a/sensors/sensors.pro b/sensors/sensors.pro
+index b369191..8684cca 100644
+--- a/sensors/sensors.pro
++++ b/sensors/sensors.pro
+@@ -19,6 +19,7 @@ SUBDIRS  = accelerometersensor \
+            temperaturesensor \
+            stepcountersensor \
+            hrmsensor \
++           spo2sensor \
+            wristgesturesensor
+ 
+ contextprovider:SUBDIRS += contextplugin
+diff --git a/sensors/spo2sensor/spo2plugin.cpp b/sensors/spo2sensor/spo2plugin.cpp
+new file mode 100644
+index 0000000..47f3071
+--- /dev/null
++++ b/sensors/spo2sensor/spo2plugin.cpp
+@@ -0,0 +1,50 @@
++/**
++   @file spo2plugin.cpp
++   @brief Plugin for Spo2Sensor
++
++   <p>
++   Copyright (C) 2016 Canonical LTD.
++
++   @author Lorn Potter <lorn.potter@canonical.com>
++
++   This file is part of Sensorfw.
++
++   Sensord is free software; you can redistribute it and/or modify
++   it under the terms of the GNU Lesser General Public License
++   version 2.1 as published by the Free Software Foundation.
++
++   Sensord is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with Sensord.  If not, see <http://www.gnu.org/licenses/>.
++   </p>
++ */
++
++#include "spo2plugin.h"
++#include "spo2sensor.h"
++#include "sensormanager.h"
++#include "logging.h"
++
++void Spo2Plugin::Register(class Loader&)
++{
++    qCInfo(lcSensorFw) << "registering spo2sensor";
++    SensorManager& sm = SensorManager::instance();
++    sm.registerSensor<Spo2SensorChannel>("spo2sensor");
++}
++
++void Spo2Plugin::Init(class Loader& l)
++{
++    Q_UNUSED(l);
++    SensorManager::instance().requestSensor("spo2sensor");
++}
++
++QStringList Spo2Plugin::Dependencies() {
++#if QT_VERSION >= QT_VERSION_CHECK(5, 15, 0)
++    return QString("spo2adaptor").split(":", Qt::SkipEmptyParts);
++#else
++    return QString("spo2adaptor").split(":", QString::SkipEmptyParts);
++#endif
++}
+diff --git a/sensors/spo2sensor/spo2plugin.h b/sensors/spo2sensor/spo2plugin.h
+new file mode 100644
+index 0000000..436a3f3
+--- /dev/null
++++ b/sensors/spo2sensor/spo2plugin.h
+@@ -0,0 +1,41 @@
++/**
++   @file spo2plugin.h
++   @brief Plugin for Spo2Sensor
++
++   <p>
++   Copyright (C) 2016 Canonical LTD.
++
++   @author Lorn Potter <lorn.potter@canonical.com>
++
++   This file is part of Sensorfw.
++
++   Sensord is free software; you can redistribute it and/or modify
++   it under the terms of the GNU Lesser General Public License
++   version 2.1 as published by the Free Software Foundation.
++
++   Sensord is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with Sensord.  If not, see <http://www.gnu.org/licenses/>.
++   </p>
++ */
++
++#ifndef SPO2PLUGIN_H
++#define SPO2PLUGIN_H
++
++#include "plugin.h"
++
++class Spo2Plugin : public Plugin
++{
++    Q_OBJECT
++    Q_PLUGIN_METADATA(IID "com.nokia.SensorService.Plugin/1.0")
++private:
++    void Register(class Loader& l);
++    void Init(class Loader& l);
++    QStringList Dependencies();
++};
++
++#endif
+diff --git a/sensors/spo2sensor/spo2sensor.cpp b/sensors/spo2sensor/spo2sensor.cpp
+new file mode 100644
+index 0000000..c041a3e
+--- /dev/null
++++ b/sensors/spo2sensor/spo2sensor.cpp
+@@ -0,0 +1,117 @@
++/**
++   @file spo2sensor.cpp
++   @brief Spo2Sensor
++
++   <p>
++   Copyright (C) 2016 Canonical LTD.
++
++   @author Lorn Potter <lorn.potter@canonical.com>
++
++   This file is part of Sensorfw.
++
++   Sensord is free software; you can redistribute it and/or modify
++   it under the terms of the GNU Lesser General Public License
++   version 2.1 as published by the Free Software Foundation.
++
++   Sensord is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with Sensord.  If not, see <http://www.gnu.org/licenses/>.
++   </p>
++ */
++
++#include "spo2sensor.h"
++
++#include "sensormanager.h"
++#include "bin.h"
++#include "bufferreader.h"
++
++Spo2SensorChannel::Spo2SensorChannel(const QString& id) :
++        AbstractSensorChannel(id),
++        DataEmitter<TimedUnsigned>(1),
++        previousValue_(0,0)
++{
++    SensorManager& sm = SensorManager::instance();
++
++    spo2Adaptor_ = sm.requestDeviceAdaptor("spo2adaptor");
++    if (!spo2Adaptor_) {
++        setValid(false);
++        return;
++    }
++
++    spo2Reader_ = new BufferReader<TimedUnsigned>(1);
++
++    outputBuffer_ = new RingBuffer<TimedUnsigned>(1);
++
++    // Create buffers for filter chain
++    filterBin_ = new Bin;
++
++    filterBin_->add(spo2Reader_, "spo2");
++    filterBin_->add(outputBuffer_, "buffer");
++
++    filterBin_->join("spo2", "source", "buffer", "sink");
++
++    // Join datasources to the chain
++    connectToSource(spo2Adaptor_, "spo2", spo2Reader_);
++
++    marshallingBin_ = new Bin;
++    marshallingBin_->add(this, "sensorchannel");
++
++    outputBuffer_->join(this);
++
++    setDescription("blood oxygen saturation in percent");
++    introduceAvailableDataRange(DataRange(0, 100, 1));
++    addStandbyOverrideSource(spo2Adaptor_);
++    setIntervalSource(spo2Adaptor_);
++
++    setValid(true);
++}
++
++Spo2SensorChannel::~Spo2SensorChannel()
++{
++    if (isValid()) {
++        SensorManager& sm = SensorManager::instance();
++
++        disconnectFromSource(spo2Adaptor_, "spo2", spo2Reader_);
++
++        sm.releaseDeviceAdaptor("spo2adaptor");
++
++        delete spo2Reader_;
++        delete outputBuffer_;
++        delete marshallingBin_;
++        delete filterBin_;
++    }
++}
++
++bool Spo2SensorChannel::start()
++{
++    qCInfo(lcSensorFw) << id() << "Starting Spo2SensorChannel";
++
++    if (AbstractSensorChannel::start()) {
++        marshallingBin_->start();
++        filterBin_->start();
++        spo2Adaptor_->startSensor();
++    }
++    return true;
++}
++
++bool Spo2SensorChannel::stop()
++{
++    qCInfo(lcSensorFw) << id() << "Stopping Spo2SensorChannel";
++
++    if (AbstractSensorChannel::stop()) {
++        spo2Adaptor_->stopSensor();
++        filterBin_->stop();
++        marshallingBin_->stop();
++    }
++    return true;
++}
++
++void Spo2SensorChannel::emitData(const TimedUnsigned& value)
++{
++    previousValue_ = value;
++    writeToClients((const void*)(&value), sizeof(value));
++}
+diff --git a/sensors/spo2sensor/spo2sensor.h b/sensors/spo2sensor/spo2sensor.h
+new file mode 100644
+index 0000000..b1e78b3
+--- /dev/null
++++ b/sensors/spo2sensor/spo2sensor.h
+@@ -0,0 +1,99 @@
++/**
++   @file spo2sensor.h
++   @brief Spo2Sensor
++
++   <p>
++   Copyright (C) 2016 Canonical LTD.
++
++   @author Lorn Potter <lorn.potter@canonical.com>
++
++   This file is part of Sensorfw.
++
++   Sensord is free software; you can redistribute it and/or modify
++   it under the terms of the GNU Lesser General Public License
++   version 2.1 as published by the Free Software Foundation.
++
++   Sensord is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with Sensord.  If not, see <http://www.gnu.org/licenses/>.
++   </p>
++ */
++
++#ifndef SPO2_SENSOR_CHANNEL_H
++#define SPO2_SENSOR_CHANNEL_H
++
++#include <QObject>
++
++#include "deviceadaptor.h"
++#include "abstractsensor.h"
++#include "spo2sensor_a.h"
++#include "dataemitter.h"
++#include "datatypes/timedunsigned.h"
++#include "datatypes/unsigned.h"
++
++class Bin;
++template <class TYPE> class BufferReader;
++class FilterBase;
++
++/**
++ * @brief Sensor for accessing blood oxygen saturation (SpO2) measurements.
++ *
++ * Signals listeners whenever a new saturation value in percent is measured.
++ */
++class Spo2SensorChannel :
++        public AbstractSensorChannel,
++        public DataEmitter<TimedUnsigned>
++{
++    Q_OBJECT
++    Q_PROPERTY(Unsigned spo2 READ spo2 NOTIFY spo2Changed)
++
++public:
++    /**
++     * Factory method for Spo2SensorChannel.
++     * @return New Spo2SensorChannel as AbstractSensorChannel*
++     */
++    static AbstractSensorChannel* factoryMethod(const QString& id)
++    {
++        Spo2SensorChannel* sc = new Spo2SensorChannel(id);
++        new Spo2SensorChannelAdaptor(sc);
++
++        return sc;
++    }
++
++    /**
++     * Property for accessing the measured value.
++     * @return Last measured value.
++     */
++    Unsigned spo2() const { return previousValue_; }
++
++public Q_SLOTS:
++    bool start();
++    bool stop();
++
++signals:
++    /**
++     * Sent when a change in measured data is observed.
++     * @param value Measured value.
++     */
++    void spo2Changed(const Unsigned& value);
++
++protected:
++    Spo2SensorChannel(const QString& id);
++    virtual ~Spo2SensorChannel();
++
++private:
++    TimedUnsigned                 previousValue_;
++    Bin*                          filterBin_;
++    Bin*                          marshallingBin_;
++    DeviceAdaptor*                spo2Adaptor_;
++    BufferReader<TimedUnsigned>*  spo2Reader_;
++    RingBuffer<TimedUnsigned>*    outputBuffer_;
++
++    void emitData(const TimedUnsigned& value);
++};
++
++#endif // SPO2_SENSOR_CHANNEL_H
+diff --git a/sensors/spo2sensor/spo2sensor.pro b/sensors/spo2sensor/spo2sensor.pro
+new file mode 100644
+index 0000000..4735673
+--- /dev/null
++++ b/sensors/spo2sensor/spo2sensor.pro
+@@ -0,0 +1,19 @@
++CONFIG      += link_pkgconfig
++
++TARGET       = spo2sensor
++
++HEADERS += spo2sensor.h   \
++           spo2sensor_a.h \
++           spo2plugin.h
++
++SOURCES += spo2sensor.cpp   \
++           spo2sensor_a.cpp \
++           spo2plugin.cpp
++
++include( ../sensor-config.pri )
++
++contextprovider {
++    DEFINES += PROVIDE_CONTEXT_INFO
++    PKGCONFIG += contextprovider-1.0
++}
++
+diff --git a/sensors/spo2sensor/spo2sensor_a.cpp b/sensors/spo2sensor/spo2sensor_a.cpp
+new file mode 100644
+index 0000000..1cf8f58
+--- /dev/null
++++ b/sensors/spo2sensor/spo2sensor_a.cpp
+@@ -0,0 +1,36 @@
++/**
++   @file spo2sensor_a.cpp
++   @brief D-Bus adaptor for Spo2Sensor
++
++   <p>
++   Copyright (C) 2016 Canonical LTD.
++
++   @author Lorn Potter <lorn.potter@canonical.com>
++
++   This file is part of Sensorfw.
++
++   Sensord is free software; you can redistribute it and/or modify
++   it under the terms of the GNU Lesser General Public License
++   version 2.1 as published by the Free Software Foundation.
++
++   Sensord is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with Sensord.  If not, see <http://www.gnu.org/licenses/>.
++   </p>
++ */
++
++#include "spo2sensor_a.h"
++
++Spo2SensorChannelAdaptor::Spo2SensorChannelAdaptor(QObject* parent) :
++    AbstractSensorChannelAdaptor(parent)
++{
++}
++
++Unsigned Spo2SensorChannelAdaptor::spo2() const
++{
++    return qvariant_cast<Unsigned>(parent()->property("spo2"));
++}
+diff --git a/sensors/spo2sensor/spo2sensor_a.h b/sensors/spo2sensor/spo2sensor_a.h
+new file mode 100644
+index 0000000..33e91d2
+--- /dev/null
++++ b/sensors/spo2sensor/spo2sensor_a.h
+@@ -0,0 +1,52 @@
++/**
++   @file spo2sensor_a.h
++   @brief D-Bus adaptor for Spo2Sensor
++
++   <p>
++   Copyright (C) 2016 Canonical LTD.
++
++   @author Lorn Potter <lorn.potter@canonical.com>
++
++   This file is part of Sensorfw.
++
++   Sensord is free software; you can redistribute it and/or modify
++   it under the terms of the GNU Lesser General Public License
++   version 2.1 as published by the Free Software Foundation.
++
++   Sensord is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with Sensord.  If not, see <http://www.gnu.org/licenses/>.
++   </p>
++ */
++
++#ifndef SPO2_SENSOR_H
++#define SPO2_SENSOR_H
++
++#include <QtDBus/QtDBus>
++#include <QObject>
++
++#include "datatypes/unsigned.h"
++#include "abstractsensor_a.h"
++
++class Spo2SensorChannelAdaptor : public AbstractSensorChannelAdaptor
++{
++    Q_OBJECT
++    Q_DISABLE_COPY(Spo2SensorChannelAdaptor)
++    Q_CLASSINFO("D-Bus Interface", "local.Spo2Sensor")
++    Q_PROPERTY(Unsigned spo2 READ spo2 NOTIFY spo2Changed)
++
++public:
++    Spo2SensorChannelAdaptor(QObject* parent);
++
++public Q_SLOTS:
++    Unsigned spo2() const;
++
++Q_SIGNALS:
++    void spo2Changed(const Unsigned& value);
++};
++
++#endif

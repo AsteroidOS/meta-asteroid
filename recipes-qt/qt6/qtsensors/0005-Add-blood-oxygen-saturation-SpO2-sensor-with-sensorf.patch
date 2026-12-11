@@ -1,0 +1,609 @@
+From ea31b813e2b474da33d2c956c833955fdc7c2630 Mon Sep 17 00:00:00 2001
+From: Vicy-DE <maier_victor@web.de>
+Date: Fri, 11 Dec 2026 22:29:52 +0100
+Subject: [PATCH] Add blood oxygen saturation (SpO2) sensor with sensorfw
+ backend
+
+Add QSpo2Sensor with QSpo2Reading, which reports the oxygen saturation
+of the blood in percent, the QML types Spo2Sensor and Spo2Reading, and
+a sensorfw backend that reads sensorfw's spo2sensor channel. Built like
+the step counter sensor.
+
+Upstream-Status: Pending
+Signed-off-by: Vicy-DE <maier_victor@web.de>
+---
+ src/plugins/sensors/sensorfw/CMakeLists.txt   |   1 +
+ src/plugins/sensors/sensorfw/Sensors.conf     |   1 +
+ src/plugins/sensors/sensorfw/main.cpp         |   3 +
+ .../sensors/sensorfw/sensorfwspo2sensor.cpp   |  46 +++++++
+ .../sensors/sensorfw/sensorfwspo2sensor.h     |  34 +++++
+ src/sensors/CMakeLists.txt                    |   3 +
+ src/sensors/qspo2sensor.cpp                   | 122 ++++++++++++++++++
+ src/sensors/qspo2sensor.h                     |  50 +++++++
+ src/sensors/qspo2sensor_p.h                   |  34 +++++
+ src/sensorsquick/CMakeLists.txt               |   1 +
+ src/sensorsquick/qmlspo2sensor.cpp            |  96 ++++++++++++++
+ src/sensorsquick/qmlspo2sensor_p.h            |  67 ++++++++++
+ 12 files changed, 458 insertions(+)
+ create mode 100644 src/plugins/sensors/sensorfw/sensorfwspo2sensor.cpp
+ create mode 100644 src/plugins/sensors/sensorfw/sensorfwspo2sensor.h
+ create mode 100644 src/sensors/qspo2sensor.cpp
+ create mode 100644 src/sensors/qspo2sensor.h
+ create mode 100644 src/sensors/qspo2sensor_p.h
+ create mode 100644 src/sensorsquick/qmlspo2sensor.cpp
+ create mode 100644 src/sensorsquick/qmlspo2sensor_p.h
+
+diff --git a/src/plugins/sensors/sensorfw/CMakeLists.txt b/src/plugins/sensors/sensorfw/CMakeLists.txt
+index b7a43b0..b29a5b2 100644
+--- a/src/plugins/sensors/sensorfw/CMakeLists.txt
++++ b/src/plugins/sensors/sensorfw/CMakeLists.txt
+@@ -25,6 +25,7 @@ qt_internal_add_plugin(sensorfwSensorPlugin
+         sensorfwrotationsensor.cpp sensorfwrotationsensor.h
+         sensorfwsensorbase.cpp sensorfwsensorbase.h
+         sensorfwstepcountersensor.cpp sensorfwstepcountersensor.h
++        sensorfwspo2sensor.cpp sensorfwspo2sensor.h
+         sensorfwtapsensor.cpp sensorfwtapsensor.h
+     LIBRARIES
+         Qt::Core
+diff --git a/src/plugins/sensors/sensorfw/Sensors.conf b/src/plugins/sensors/sensorfw/Sensors.conf
+index b38de06..ff9f664 100644
+--- a/src/plugins/sensors/sensorfw/Sensors.conf
++++ b/src/plugins/sensors/sensorfw/Sensors.conf
+@@ -13,4 +13,5 @@ QGyroscope=sensorfw.gyroscope
+ QLidSensor=sensorfw.lidsensor
+ QHrmSensor=sensorfw.hrmsensor
+ QStepCounterSensor=sensorfw.stepcountersensor
++QSpo2Sensor=sensorfw.spo2sensor
+ QPressureSensor=sensorfw.pressuresensor
+diff --git a/src/plugins/sensors/sensorfw/main.cpp b/src/plugins/sensors/sensorfw/main.cpp
+index 7fc60c2..78f463e 100644
+--- a/src/plugins/sensors/sensorfw/main.cpp
++++ b/src/plugins/sensors/sensorfw/main.cpp
+@@ -15,6 +15,7 @@
+ #include "sensorfwlidsensor.h"
+ #include "sensorfwhrmsensor.h"
+ #include "sensorfwstepcountersensor.h"
++#include "sensorfwspo2sensor.h"
+ #include "sensorfwpressuresensor.h"
+ 
+ #include <QtSensors/qsensorplugin.h>
+@@ -75,6 +76,8 @@ public:
+             return new SensorfwHrmSensor(sensor);
+         if (sensor->identifier() == SensorfwStepCounterSensor::id)
+             return new SensorfwStepCounterSensor(sensor);
++        if (sensor->identifier() == SensorfwSpo2Sensor::id)
++            return new SensorfwSpo2Sensor(sensor);
+         if (sensor->identifier() == SensorfwPressureSensor::id)
+             return new SensorfwPressureSensor(sensor);
+         return 0;
+diff --git a/src/plugins/sensors/sensorfw/sensorfwspo2sensor.cpp b/src/plugins/sensors/sensorfw/sensorfwspo2sensor.cpp
+new file mode 100644
+index 0000000..e9103f6
+--- /dev/null
++++ b/src/plugins/sensors/sensorfw/sensorfwspo2sensor.cpp
+@@ -0,0 +1,46 @@
++// Copyright (C) 2026 AsteroidOS
++// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
++
++#include "sensorfwspo2sensor.h"
++
++char const * const SensorfwSpo2Sensor::id("sensorfw.spo2sensor");
++
++SensorfwSpo2Sensor::SensorfwSpo2Sensor(QSensor *sensor)
++    : SensorfwSensorBase(sensor)
++    , m_initDone(false)
++{
++    init();
++    setReading<QSpo2Reading>(&m_reading);
++}
++
++void SensorfwSpo2Sensor::slotDataAvailable(const Unsigned& data)
++{
++    m_reading.setSpo2(data.UnsignedData().value_);
++    m_reading.setTimestamp(data.UnsignedData().timestamp_);
++    newReadingAvailable();
++}
++
++bool SensorfwSpo2Sensor::doConnect()
++{
++    Q_ASSERT(m_sensorInterface);
++    return QObject::connect(m_sensorInterface, SIGNAL(spo2Changed(Unsigned)),
++                            this, SLOT(slotDataAvailable(Unsigned)));
++}
++
++QString SensorfwSpo2Sensor::sensorName() const
++{
++    return "spo2sensor";
++}
++
++void SensorfwSpo2Sensor::init()
++{
++    m_initDone = false;
++    initSensor<Spo2SensorChannelInterface>(m_initDone);
++}
++
++void SensorfwSpo2Sensor::start()
++{
++    if (reinitIsNeeded)
++        init();
++    SensorfwSensorBase::start();
++}
+diff --git a/src/plugins/sensors/sensorfw/sensorfwspo2sensor.h b/src/plugins/sensors/sensorfw/sensorfwspo2sensor.h
+new file mode 100644
+index 0000000..c4afaa7
+--- /dev/null
++++ b/src/plugins/sensors/sensorfw/sensorfwspo2sensor.h
+@@ -0,0 +1,34 @@
++// Copyright (C) 2026 AsteroidOS
++// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
++
++
++#ifndef SENSORFWSPO2SENSOR_H
++#define SENSORFWSPO2SENSOR_H
++
++#include "sensorfwsensorbase.h"
++#include <QtSensors/qspo2sensor.h>
++
++#include <spo2sensor_i.h>
++#include <datatypes/unsigned.h>
++
++
++class SensorfwSpo2Sensor : public SensorfwSensorBase
++{
++    Q_OBJECT
++
++public:
++    static char const * const id;
++    SensorfwSpo2Sensor(QSensor *sensor);
++protected:
++    bool doConnect() override;
++    QString sensorName() const override;
++    void start() override;
++    virtual void init();
++private:
++    QSpo2Reading m_reading;
++    bool m_initDone;
++private slots:
++    void slotDataAvailable(const Unsigned& data);
++};
++
++#endif
+diff --git a/src/sensors/CMakeLists.txt b/src/sensors/CMakeLists.txt
+index dbf2ddc..43cf463 100644
+--- a/src/sensors/CMakeLists.txt
++++ b/src/sensors/CMakeLists.txt
+@@ -32,6 +32,7 @@ qt_internal_add_module(Sensors
+     qlidsensor.h
+     qhrmsensor.h
+     qstepcountersensor.h
++    qspo2sensor.h
+     qsensor_p.h
+     qaccelerometer_p.h
+     qambientlightsensor_p.h
+@@ -51,6 +52,7 @@ qt_internal_add_module(Sensors
+     qlidsensor_p.h
+     qhrmsensor_p.h
+     qstepcountersensor_p.h
++    qspo2sensor_p.h
+     qsensor.cpp
+     qaccelerometer.cpp
+     qambientlightsensor.cpp
+@@ -70,6 +72,7 @@ qt_internal_add_module(Sensors
+     qlidsensor.cpp
+     qhrmsensor.cpp
+     qstepcountersensor.cpp
++    qspo2sensor.cpp
+     DEFINES
+         $<$<CONFIG:Debug>:ENABLE_RUNTIME_SENSORLOG>
+     LIBRARIES
+diff --git a/src/sensors/qspo2sensor.cpp b/src/sensors/qspo2sensor.cpp
+new file mode 100644
+index 0000000..ee2543a
+--- /dev/null
++++ b/src/sensors/qspo2sensor.cpp
+@@ -0,0 +1,122 @@
++// Copyright (C) 2026 AsteroidOS
++// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
++#include <qspo2sensor.h>
++#include "qspo2sensor_p.h"
++
++QT_BEGIN_NAMESPACE
++
++IMPLEMENT_READING(QSpo2Reading)
++
++/*!
++    \class QSpo2Reading
++    \ingroup sensors_reading
++    \inmodule QtSensors
++    \since 6.11
++    \internal
++
++    \brief The QSpo2Reading class holds readings from the blood oxygen saturation (SpO2) sensor.
++
++    \section2 QSpo2Reading Units
++    The sensor reports the oxygen saturation of the blood in percent.
++*/
++
++/*!
++    \property QSpo2Reading::spo2
++    \brief The blood oxygen saturation in percent.
++
++    \sa {QSpo2Reading Units}
++*/
++
++int QSpo2Reading::spo2() const
++{
++    return d->spo2;
++}
++
++/*!
++    Sets the blood oxygen saturation in percent to \a spo2.
++*/
++void QSpo2Reading::setSpo2(int spo2)
++{
++    d->spo2 = spo2;
++}
++
++// =====================================================================
++
++/*!
++    \class QSpo2Filter
++    \ingroup sensors_filter
++    \inmodule QtSensors
++    \since 6.11
++    \internal
++
++    \brief The QSpo2Filter class is a convenience wrapper around QSensorFilter.
++
++    The only difference is that the filter() method features a pointer to QSpo2Reading
++    instead of QSensorReading.
++*/
++
++/*!
++    \fn QSpo2Filter::filter(QSpo2Reading *reading)
++
++    Called when \a reading changes. Returns false to prevent the reading from propagating.
++
++    \sa QSensorFilter::filter()
++*/
++
++bool QSpo2Filter::filter(QSensorReading *reading)
++{
++    return filter(static_cast<QSpo2Reading*>(reading));
++}
++
++char const * const QSpo2Sensor::sensorType("QSpo2Sensor");
++
++/*!
++    \class QSpo2Sensor
++    \ingroup sensors_type
++    \inmodule QtSensors
++    \since 6.11
++    \internal
++
++    \brief The QSpo2Sensor class is a convenience wrapper around QSensor.
++
++    The only behavioural difference is that this class sets the type properly.
++
++    This class also features a reading() function that returns a QSpo2Reading instead
++    of a QSensorReading.
++
++    For details about how the sensor works, see \l QSpo2Reading.
++
++    \sa QSpo2Reading
++*/
++
++/*!
++    Construct the sensor as a child of \a parent.
++*/
++QSpo2Sensor::QSpo2Sensor(QObject *parent)
++    : QSensor(QSpo2Sensor::sensorType, parent)
++{
++}
++
++/*!
++    Destroy the sensor. Stops the sensor if it has not already been stopped.
++*/
++QSpo2Sensor::~QSpo2Sensor()
++{
++}
++
++/*!
++    \fn QSpo2Sensor::reading() const
++
++    Returns the reading class for this sensor.
++
++    \sa QSensor::reading()
++*/
++
++QSpo2Reading *QSpo2Sensor::reading() const
++{
++    return static_cast<QSpo2Reading*>(QSensor::reading());
++}
++
++QT_END_NAMESPACE
++
++#include "moc_qspo2sensor.cpp"
+diff --git a/src/sensors/qspo2sensor.h b/src/sensors/qspo2sensor.h
+new file mode 100644
+index 0000000..5da8d69
+--- /dev/null
++++ b/src/sensors/qspo2sensor.h
+@@ -0,0 +1,50 @@
++// Copyright (C) 2026 AsteroidOS
++// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
++#ifndef QSPO2SENSOR_H
++#define QSPO2SENSOR_H
++
++#include <QtSensors/qsensor.h>
++
++QT_BEGIN_NAMESPACE
++
++class QSpo2ReadingPrivate;
++
++class Q_SENSORS_EXPORT QSpo2Reading : public QSensorReading
++{
++    Q_OBJECT
++    Q_PROPERTY(int spo2 READ spo2)
++    DECLARE_READING(QSpo2Reading)
++public:
++
++    int spo2() const;
++    void setSpo2(int spo2);
++
++Q_SIGNALS:
++    void spo2Changed(int spo2);
++};
++
++class Q_SENSORS_EXPORT QSpo2Filter : public QSensorFilter
++{
++public:
++    virtual bool filter(QSpo2Reading *reading) = 0;
++private:
++    bool filter(QSensorReading *reading) override;
++};
++
++class Q_SENSORS_EXPORT QSpo2Sensor : public QSensor
++{
++    Q_OBJECT
++
++public:
++    explicit QSpo2Sensor(QObject *parent = nullptr);
++    ~QSpo2Sensor();
++    QSpo2Reading *reading() const;
++    static char const * const sensorType;
++
++private:
++    Q_DISABLE_COPY(QSpo2Sensor)
++};
++
++QT_END_NAMESPACE
++
++#endif
+diff --git a/src/sensors/qspo2sensor_p.h b/src/sensors/qspo2sensor_p.h
+new file mode 100644
+index 0000000..c41f9a7
+--- /dev/null
++++ b/src/sensors/qspo2sensor_p.h
+@@ -0,0 +1,34 @@
++// Copyright (C) 2016 Canonical, Ltd
++// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
++#ifndef QSPO2SENSOR_P_H
++#define QSPO2SENSOR_P_H
++
++//
++//  W A R N I N G
++//  -------------
++//
++// This file is not part of the Qt API. It exists purely as an
++// implementation detail. This header file may change from version to
++// version without notice, or even be removed.
++//
++// We mean it.
++//
++
++#include <QtCore/private/qglobal_p.h>
++
++QT_BEGIN_NAMESPACE
++
++class QSpo2ReadingPrivate
++{
++public:
++    QSpo2ReadingPrivate()
++        : spo2(0)
++    {
++    }
++
++    int spo2;
++};
++
++QT_END_NAMESPACE
++
++#endif
+diff --git a/src/sensorsquick/CMakeLists.txt b/src/sensorsquick/CMakeLists.txt
+index 1d09dd7..82c8015 100644
+--- a/src/sensorsquick/CMakeLists.txt
++++ b/src/sensorsquick/CMakeLists.txt
+@@ -24,6 +24,7 @@ qt_internal_add_qml_module(SensorsQuick
+         qmlsensorglobal.cpp qmlsensorglobal_p.h
+         qmlsensorrange.cpp qmlsensorrange_p.h
+         qmlstepcountersensor.cpp qmlstepcountersensor_p.h
++        qmlspo2sensor.cpp qmlspo2sensor_p.h
+         qmltapsensor.cpp qmltapsensor_p.h
+         qmltiltsensor.cpp qmltiltsensor_p.h
+         qsensorsquickglobal_p.h
+diff --git a/src/sensorsquick/qmlspo2sensor.cpp b/src/sensorsquick/qmlspo2sensor.cpp
+new file mode 100644
+index 0000000..28c0270
+--- /dev/null
++++ b/src/sensorsquick/qmlspo2sensor.cpp
+@@ -0,0 +1,96 @@
++// Copyright (C) 2026 AsteroidOS
++// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
++#include "qmlspo2sensor_p.h"
++#include <QtSensors/QSpo2Sensor>
++
++/*!
++    \qmltype Spo2Sensor
++//!    \nativetype QmlSpo2Sensor
++    \ingroup qml-sensors_type
++    \inqmlmodule QtSensors
++    \since QtSensors 6.11
++    \inherits Sensor
++    \brief The Spo2Sensor element reports the blood oxygen saturation.
++    \internal
++
++    The Spo2Sensor element reports the oxygen saturation of the blood in percent.
++
++    This element wraps the QSpo2Sensor class. Please see the documentation for
++    QSpo2Sensor for details.
++
++    \sa Spo2Reading
++*/
++
++QmlSpo2Sensor::QmlSpo2Sensor(QObject *parent)
++    : QmlSensor(parent)
++    , m_sensor(new QSpo2Sensor(this))
++{
++}
++
++QmlSpo2Sensor::~QmlSpo2Sensor()
++{
++}
++
++QmlSensorReading *QmlSpo2Sensor::createReading() const
++{
++    return new QmlSpo2Reading(m_sensor);
++}
++
++QSensor *QmlSpo2Sensor::sensor() const
++{
++    return m_sensor;
++}
++
++/*!
++    \qmltype Spo2Reading
++//!    \nativetype QmlSpo2Reading
++    \ingroup qml-sensors_reading
++    \inqmlmodule QtSensors
++    \since QtSensors 6.11
++    \inherits SensorReading
++    \brief The Spo2Reading element holds the most recent Spo2Sensor reading.
++    \internal
++
++    The Spo2Reading element holds the most recent Spo2Sensor reading.
++
++    This element wraps the QSpo2Reading class. Please see the documentation for
++    QSpo2Reading for details.
++
++    This element cannot be directly created.
++*/
++
++QmlSpo2Reading::QmlSpo2Reading(QSpo2Sensor *sensor)
++    : m_sensor(sensor)
++{
++}
++
++QmlSpo2Reading::~QmlSpo2Reading()
++{
++}
++
++/*!
++    \qmlproperty int Spo2Reading::spo2
++    This property holds the blood oxygen saturation in percent.
++
++    Please see QSpo2Reading::spo2 for information about this property.
++*/
++
++int QmlSpo2Reading::spo2() const
++{
++    return m_spo2;
++}
++
++QBindable<int> QmlSpo2Reading::bindableSpo2() const
++{
++    return &m_spo2;
++}
++
++QSensorReading *QmlSpo2Reading::reading() const
++{
++    return m_sensor->reading();
++}
++
++void QmlSpo2Reading::readingUpdate()
++{
++    m_spo2 = m_sensor->reading()->spo2();
++}
+diff --git a/src/sensorsquick/qmlspo2sensor_p.h b/src/sensorsquick/qmlspo2sensor_p.h
+new file mode 100644
+index 0000000..8a9b165
+--- /dev/null
++++ b/src/sensorsquick/qmlspo2sensor_p.h
+@@ -0,0 +1,67 @@
++// Copyright (C) 2026 AsteroidOS
++// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
++#ifndef QMLSPO2SENSOR_P_H
++#define QMLSPO2SENSOR_P_H
++
++//
++//  W A R N I N G
++//  -------------
++//
++// This file is not part of the Qt API.  It exists purely as an
++// implementation detail.  This header file may change from version to
++// version without notice, or even be removed.
++//
++// We mean it.
++//
++
++#include "qmlsensor_p.h"
++
++QT_BEGIN_NAMESPACE
++
++class QSpo2Sensor;
++
++class Q_SENSORSQUICK_EXPORT QmlSpo2Sensor : public QmlSensor
++{
++    Q_OBJECT
++    QML_NAMED_ELEMENT(Spo2Sensor)
++    QML_ADDED_IN_VERSION(6,11)
++public:
++    explicit QmlSpo2Sensor(QObject *parent = 0);
++    ~QmlSpo2Sensor();
++    QSensor *sensor() const override;
++
++private:
++    QmlSensorReading *createReading() const override;
++
++    QSpo2Sensor *m_sensor;
++};
++
++class Q_SENSORSQUICK_EXPORT QmlSpo2Reading : public QmlSensorReading
++{
++    Q_OBJECT
++    Q_PROPERTY(int spo2 READ spo2
++               NOTIFY spo2Changed BINDABLE bindableSpo2)
++    QML_NAMED_ELEMENT(Spo2Reading)
++    QML_UNCREATABLE("Cannot create Spo2Reading")
++    QML_ADDED_IN_VERSION(6,11)
++public:
++    explicit QmlSpo2Reading(QSpo2Sensor *sensor);
++    ~QmlSpo2Reading();
++
++    int spo2() const;
++    QBindable<int> bindableSpo2() const;
++
++Q_SIGNALS:
++    void spo2Changed(int spo2);
++
++private:
++    QSensorReading *reading() const override;
++    void readingUpdate() override;
++
++    QSpo2Sensor *m_sensor;
++    Q_OBJECT_BINDABLE_PROPERTY(QmlSpo2Reading, int,
++                               m_spo2, &QmlSpo2Reading::spo2Changed)
++};
++
++QT_END_NAMESPACE
++#endif
