@@ -1,0 +1,90 @@
+From 5af0f8fe7e98a93b1d95ffc50bd094b6afbe1d86 Mon Sep 17 00:00:00 2001
+From: Vicy-DE <maier_victor@web.de>
+Date: Fri, 11 Dec 2026 22:37:08 +0100
+Subject: [PATCH] Initialize the HAL again after it restarted
+
+When the Bluetooth HAL service dies, for example because the vendor
+HAL exits after a controller crash (SSR), bluebinder reconnects to the
+new instance but only closes it. Bluetooth is powered on only on an
+rfkill event, which does not come, so the controller stays down and
+every host command is held back ("delaying writing host command to
+controller until bt is up") until bluebinder is restarted.
+
+After reconnecting, initialize the HAL if the host has Bluetooth on.
+The restarted controller has also lost what the host configured, such
+as page scan, so the watch could no longer be connected to although
+the host showed it as up. Once the HAL is initialized, report an HCI
+Hardware Error event: the kernel then resets the controller and sets
+it up again, as for any controller error.
+
+Upstream-Status: Submitted [https://github.com/mer-hybris/bluebinder/pull/47]
+Signed-off-by: Vicy-DE <maier_victor@web.de>
+---
+ bluebinder.c | 28 +++++++++++++++++++++++++++-
+ 1 file changed, 27 insertions(+), 1 deletion(-)
+
+diff --git a/bluebinder.c b/bluebinder.c
+index 9353d8e..692887d 100644
+--- a/bluebinder.c
++++ b/bluebinder.c
+@@ -245,6 +245,7 @@ struct proxy {
+     const struct bluetooth_hal_protocol *protocol;
+ 
+     bool bluetooth_hal_initialized;
++    bool reset_host_on_init;
+ 
+     int death_id;
+ 
+@@ -533,6 +534,7 @@ configure_bt(
+ 
+         fprintf(stderr, "Turning bluetooth off\n");
+         proxy->bluetooth_hal_initialized = FALSE;
++        proxy->reset_host_on_init = FALSE;
+ 
+         reply = gbinder_client_transact_sync_reply(proxy->binder_client,
+             proxy->protocol->tx_close, NULL, &status);
+@@ -778,7 +780,17 @@ binder_remote_died(
+ 
+     proxy->binder_client = gbinder_client_new(proxy->remote, proxy->protocol->service_iface);
+ 
+-    configure_bt(proxy, FALSE);
++    /*
++     * The restarted HAL is not initialized. Bring it back to the power state
++     * the host asked for: no rfkill event comes to do it, and host packets
++     * wait for bluetooth_hal_initialized until then.
++     */
++    if (proxy->bluetooth_powered_known && proxy->bluetooth_powered) {
++        proxy->reset_host_on_init = TRUE;
++        configure_bt(proxy, TRUE);
++    } else {
++        configure_bt(proxy, FALSE);
++    }
+ 
+     return;
+ 
+@@ -1013,11 +1025,25 @@ bluebinder_callbacks_transact(
+ 
+             if (!is_success) {
+                 proxy->bluetooth_hal_initialized = FALSE;
++                proxy->reset_host_on_init = FALSE;
+                 fprintf(stderr, "Bluetooth binder service failed\n");
+                 /* we need to tell BT service that we properly handled Status::INITIALIZATION_ERROR */
+             } else {
+                 proxy->bluetooth_hal_initialized = TRUE;
+                 fprintf(stderr, "Bluetooth binder initialized successfully\n");
++                if (proxy->reset_host_on_init) {
++                    /*
++                     * The restarted controller lost the host's configuration
++                     * (scan mode, event masks, ...). Report a hardware error,
++                     * so that the host resets and sets it up again.
++                     */
++                    static const uint8_t hw_error[] = { HCI_EVENT_PKT, 0x10, 0x01, 0x00 };
++
++                    proxy->reset_host_on_init = FALSE;
++                    proxy->host_len = 0;
++                    fprintf(stderr, "Asking the host to reset the restarted controller\n");
++                    dev_write_packet(proxy, (void *) hw_error, sizeof(hw_error));
++                }
+                 g_idle_add_full(PRIORITY_PROCESS_PACKETS_ONCE, process_packets_once, proxy, NULL);
+             }
+ 
