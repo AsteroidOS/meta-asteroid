@@ -1,0 +1,93 @@
+From a162af24893844937c679cd1987b164fd3c8f658 Mon Sep 17 00:00:00 2001
+From: Vicy-DE <maier_victor@web.de>
+Date: Fri, 11 Dec 2026 21:48:58 +0100
+Subject: [PATCH] iptables: Keep the xtables options on the heap
+
+libxtables frees xt_params->opts whenever it merges the options of a
+match or target into it. Since the iptables change "xshared: Fix for
+memleak in option merging with ebtables" (in iptables 1.8.13 here),
+xtables_free_opts() no longer checks whether opts still is orig_opts.
+connman initialises opts with its static iptables_opts and resets it to
+that after every rule, so the first rule with a target that has
+options, such as the MASQUERADE rule for tethering, makes libxtables
+free() a static array and connmand aborts:
+
+  iptables.c:prepare_target() target MASQUERADE
+  free(): invalid pointer
+  Aborting (signal 6) [connmand]
+
+With tethering on, this happens every time another service becomes the
+default and NAT is set up, so connman restarts in a loop.
+
+Always give libxtables a heap copy of the original options instead.
+
+Upstream-Status: Pending
+Signed-off-by: Vicy-DE <maier_victor@web.de>
+---
+ src/iptables.c | 33 +++++++++++++++++++++++++++++----
+ 1 file changed, 29 insertions(+), 4 deletions(-)
+
+diff --git a/src/iptables.c b/src/iptables.c
+index a81a077..d8eee20 100644
+--- a/src/iptables.c
++++ b/src/iptables.c
+@@ -3507,6 +3507,25 @@ out:
+ 
+ static int current_type = -1;
+ 
++/*
++ * libxtables frees xt_params->opts whenever it merges the options of a
++ * match or target into it, and newer versions (1.8.13 here) do so without
++ * checking whether it still is orig_opts. Keep opts on the heap: pointing it
++ * at the static iptables_opts makes the first merge free() a static array.
++ */
++static void reset_opts(void)
++{
++	size_t n;
++
++	for (n = 0; xt_params->orig_opts[n].name; n++)
++		;
++
++	xt_params->opts = malloc((n + 1) * sizeof(struct option));
++	if (xt_params->opts)
++		memcpy(xt_params->opts, xt_params->orig_opts,
++					(n + 1) * sizeof(struct option));
++}
++
+ static int setup_xtables(int type)
+ {
+ 	int err;
+@@ -3532,6 +3551,8 @@ static int setup_xtables(int type)
+ 	
+ 	if (!err) {
+ 		current_type = type;
++		if (xt_params->opts == xt_params->orig_opts)
++			reset_opts();
+ 	} else {
+ 		connman_error("error initializing xtables");
+ 		current_type = -1;
+@@ -3567,10 +3588,9 @@ static void reset_xtables(void)
+ 	 * during parsing (see xtables_options_xfrm()).
+ 	 * Note xt_params is actually iptables_globals.
+ 	 */
+-	if (xt_params->opts != xt_params->orig_opts) {
+-		g_free(xt_params->opts);
+-		xt_params->opts = xt_params->orig_opts;
+-	}
++	if (xt_params->opts != xt_params->orig_opts)
++		free(xt_params->opts);
++	reset_opts();
+ 	xt_params->option_offset = 0;
+ }
+ 
+@@ -4070,5 +4090,10 @@ void __connman_iptables_cleanup(void)
+ 
+ 	g_hash_table_destroy(table_hash);
+ 	g_hash_table_destroy(table_hash_ipv6);
++
++	if (iptables_globals.opts != iptables_globals.orig_opts)
++		free(iptables_globals.opts);
++	if (ip6tables_globals.opts != ip6tables_globals.orig_opts)
++		free(ip6tables_globals.opts);
+ }
+ 
