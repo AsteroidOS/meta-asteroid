@@ -10,8 +10,8 @@ SRC_URI = "git://github.com/AsteroidOS/asteroid-launcher.git;protocol=https;bran
     file://qt6-hidpi.conf \
     file://Notifications/"
 SRC_URI:append:hybris-machine = " file://asteroid-launcher-precondition-hybris "
-SRCREV = "09d275c8889baf72556e98822cd8074d15dc029b"
-PV = "2.1+196+git"
+SRCREV = "afa1afce66ff4927c85c2e37a063a34ca0a6824e"
+PV = "2.1+202+git"
 PE = "1"
 PR = "r1"
 inherit qt6-cmake pkgconfig asteroid-users
