@@ -19,3 +19,6 @@ IMAGE_FSTYPES += "ext4"
 IMAGE_ROOTFS_ALIGNMENT = "4"
 
 IMAGE_INSTALL += "android-init android-tools-adbd android-system firmwared"
+
+# Use the Sailfish ofono fork for hybris cellular watches.
+PREFERRED_VERSION_ofono = "1.29+git%"
