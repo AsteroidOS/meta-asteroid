@@ -1,0 +1,64 @@
+From b3e00c02e7235baf0cc96c44c9781eed32ba3ab5 Mon Sep 17 00:00:00 2001
+From: moWerk <mo@mowerk.net>
+Date: Sun, 22 Nov 2026 05:17:07 +0100
+Subject: [PATCH] Keep the udev watch when a message does not pass the filter
+
+udev_monitor_receive_device() returns NULL with errno EAGAIN when the message
+it read did not pass the monitor's filter and nothing else is queued (systemd
+libudev). usb-moded took every NULL as fatal: it disabled the io watch, and the
+watch-destroyed handler restarted udev tracking. The restart reset the cached
+cable state and cancelled the pending cable state notification, so the control
+side never learned that a pc was connected.
+
+Seen on aurora (Pixel Watch 2, systemd 257) at every boot on a pc cable: the
+first evaluation ran while the cable state was still unknown and chose
+charging_only, "udev io watch disabled" followed eleven times within 90 ms, and
+the watch stayed in charging_only until the cable was replugged.
+
+Stop watching only on a real receive error. A filtered message drains the
+socket, so continuing cannot busyloop.
+
+Upstream-Status: Pending
+---
+ src/usb_moded-udev.c | 16 ++++++++++++++--
+ 1 file changed, 14 insertions(+), 2 deletions(-)
+
+diff --git a/src/usb_moded-udev.c b/src/usb_moded-udev.c
+index da5a9e6..7977dcd 100644
+--- a/src/usb_moded-udev.c
++++ b/src/usb_moded-udev.c
+@@ -38,6 +38,8 @@
+ 
+ #include <libudev.h>
+ 
++#include <errno.h>
++
+ /* ========================================================================= *
+  * Constants
+  * ========================================================================= */
+@@ -1009,10 +1011,20 @@ static gboolean umudev_io_input_cb(GIOChannel *iochannel, GIOCondition cond, gpo
+     if( cond & G_IO_IN )
+     {
+         /* This normally blocks but G_IO_IN indicates that we can read */
++        errno = 0;
+         struct udev_device *dev = udev_monitor_receive_device(umudev_monitor);
+         if( !dev ) {
+-            /* if we get something else something bad happened stop watching to avoid busylooping */
+-            continue_watching = FALSE;
++            /* libudev also returns NULL, with errno EAGAIN, when the message
++             * it read did not pass the monitor's filter and nothing else is
++             * queued. That is harmless: the socket is drained, so it cannot
++             * busyloop. Tearing the watch down for it restarted udev
++             * tracking and dropped a pending cable state change, so a
++             * device booted on a pc cable stayed in charging mode until the
++             * cable was replugged. Stop watching only on a real error. */
++            if( errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR ) {
++                log_warning("udev receive failed: %m");
++                continue_watching = FALSE;
++            }
+         }
+         else {
+             const char *syspath   = udev_device_get_syspath(dev);
+-- 
+2.56.0
+

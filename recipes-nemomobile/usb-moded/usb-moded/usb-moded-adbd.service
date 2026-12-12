@@ -1,0 +1,29 @@
+# What usb-moded's appsync starts and stops for adbd. appsync fails the whole
+# mode when a unit it starts does not exist, and some machines ship no adbd:
+# there this unit is skipped by its condition, which systemd reports as a
+# successful start.
+#
+# On configfs the start finishes once adbd has written its FunctionFS
+# descriptors (ep1 exists): appsync waits for this start job before usb-moded
+# binds the gadget, and the bind fails while the FunctionFS function has no
+# descriptors yet.
+#
+# On android_usb there is nothing to wait for, and waiting does harm: the
+# android_usb driver binds adbd's function itself once the descriptors are
+# written. The 3.10 driver accepts them only after usb-moded has put ffs in the
+# functions list, which happens after this start job: a wait here only ends at
+# its timeout. The stack comes from usb-moded-select, which runs before
+# usb-moded. Only a stack it has named android skips the wait: without its
+# answer the wait stays, as on configfs.
+[Unit]
+Description=adbd for the current USB mode
+ConditionPathExists=/usr/bin/adbd
+Requires=android-tools-adbd.service
+After=android-tools-adbd.service
+PropagatesStopTo=android-tools-adbd.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+EnvironmentFile=-/run/usb-moded/asteroid-usb.conf
+ExecStart=/bin/sh -c '[ "$$USB_MODED_STACK" = android ] && exit 0; i=0; while [ ! -e /dev/usb-ffs/adb/ep1 ]; do i=$$((i+1)); if [ $$i -gt 300 ]; then echo "adbd has not written its FunctionFS descriptors after 30 s"; exit 0; fi; sleep 0.1; done'
