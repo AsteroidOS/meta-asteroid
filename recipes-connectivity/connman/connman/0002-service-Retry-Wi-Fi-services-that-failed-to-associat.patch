@@ -1,0 +1,110 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vicy-DE <maier_victor@web.de>
+Date: Sat, 12 Dec 2026 03:22:34 +0100
+Subject: [PATCH] service: Retry Wi-Fi services that failed to associate
+
+A Wi-Fi service in failure state is only connected again by the user.
+When the access point rejects one association, for example right after
+a drop while it still holds the old association, the service stays
+disconnected for good although the network is in range.
+
+Retry after 30 s, doubling up to 8 minutes, when the failure was a
+connect failure and the user did not start the connection.
+
+Upstream-Status: Pending
+---
+ src/service.c | 53 +++++++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 53 insertions(+)
+
+diff --git a/src/service.c b/src/service.c
+index d5869b1..35d907b 100644
+--- a/src/service.c
++++ b/src/service.c
+@@ -169,6 +169,8 @@ struct connman_service {
+ 	char **nameservers_config;
+ 	char **nameservers_auto;
+ 	int nameservers_timeout;
++	guint failure_retry_timeout;
++	unsigned int failure_retries;
+ 	char **domains;
+ 	bool mdns;
+ 	bool mdns_config;
+@@ -6271,6 +6273,50 @@ error:
+ 	return -EINVAL;
+ }
+ 
++static void do_auto_connect(struct connman_service *service,
++	enum connman_service_connect_reason reason);
++
++static gboolean failure_retry(gpointer user_data)
++{
++	struct connman_service *service = user_data;
++
++	service->failure_retry_timeout = 0;
++
++	if (service->state != CONNMAN_SERVICE_STATE_FAILURE ||
++			service->error != CONNMAN_SERVICE_ERROR_CONNECT_FAILED)
++		return G_SOURCE_REMOVE;
++
++	DBG("service %p retry %u", service, service->failure_retries);
++
++	__connman_service_clear_error(service);
++	do_auto_connect(service, CONNMAN_SERVICE_CONNECT_REASON_AUTO);
++
++	return G_SOURCE_REMOVE;
++}
++
++/*
++ * A Wi-Fi service in failure state is only connected again by the user.
++ * Retry when the association itself failed, as the access point may only
++ * have rejected it for a while.
++ */
++static void schedule_failure_retry(struct connman_service *service)
++{
++	unsigned int delay;
++
++	if (service->type != CONNMAN_SERVICE_TYPE_WIFI ||
++			service->error != CONNMAN_SERVICE_ERROR_CONNECT_FAILED ||
++			!service->autoconnect || service->failure_retry_timeout)
++		return;
++
++	delay = 30 << MIN(service->failure_retries, 4);
++	service->failure_retries++;
++
++	DBG("service %p retry in %u s", service, delay);
++
++	service->failure_retry_timeout = g_timeout_add_seconds(delay,
++						failure_retry, service);
++}
++
+ static void do_auto_connect(struct connman_service *service,
+ 	enum connman_service_connect_reason reason)
+ {
+@@ -8031,6 +8077,9 @@ static void service_free(gpointer user_data)
+ 		dns_changed(service);
+ 	}
+ 
++	if (service->failure_retry_timeout)
++		g_source_remove(service->failure_retry_timeout);
++
+ 	__connman_notifier_service_remove(service);
+ 	service_schedule_removed(service);
+ 
+@@ -9317,6 +9366,7 @@ static int service_indicate_state(struct connman_service *service)
+ 
+ 	case CONNMAN_SERVICE_STATE_READY:
+ 		clear_error(service);
++		service->failure_retries = 0;
+ 
+ 		if (service->new_service &&
+ 				__connman_stats_service_register(service) == 0) {
+@@ -9411,6 +9461,9 @@ static int service_indicate_state(struct connman_service *service)
+ 		break;
+ 
+ 	case CONNMAN_SERVICE_STATE_FAILURE:
++		if (service->connect_reason != CONNMAN_SERVICE_CONNECT_REASON_USER)
++			schedule_failure_retry(service);
++
+ 		if (service->connect_reason == CONNMAN_SERVICE_CONNECT_REASON_USER ||
+ 			service->connect_reason == CONNMAN_SERVICE_CONNECT_REASON_NATIVE) {
+ 			result = connman_agent_report_error(service,
