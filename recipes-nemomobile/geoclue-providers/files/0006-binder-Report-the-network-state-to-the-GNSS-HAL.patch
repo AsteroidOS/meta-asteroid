@@ -1,19 +1,24 @@
-From 934269c132cd38483363a5faa5f4d1703f8c520b Mon Sep 17 00:00:00 2001
+From 35f9fb88c4cc65af7168eaa1e10f9835c7ff013a Mon Sep 17 00:00:00 2001
 From: moWerk <mo@mowerk.net>
 Date: Sun, 6 Dec 2026 18:37:55 +0100
 Subject: [PATCH] binder: Report the network state to the GNSS HAL
 
-Pass ConnMan's online state to the HAL through IAGnssRil. The Qualcomm
+Pass ConnMan's network state to the HAL through IAGnssRil. The Qualcomm
 location stack on msm8909 watches downloads XTRA data only once it knows
 the network is up. HIDL 1.x HALs only.
+
+A ready network counts as connected. ConnMan reports online only after
+its online check succeeds, which fails on working networks that announce
+a WPAD proxy when pacrunner is not installed, or when the check server
+cannot be reached.
 
 Upstream-Status: Pending
 ---
  binder/binderlocationbackend_hidl.cpp | 36 +++++++++++++++++++++++++++
  binder/binderlocationbackend_hidl.h   |  1 +
  hybrislocationbackend.h               |  1 +
- hybrisprovider.cpp                    |  5 ++++
- 4 files changed, 43 insertions(+)
+ hybrisprovider.cpp                    | 10 ++++++++
+ 4 files changed, 48 insertions(+)
 
 diff --git a/binder/binderlocationbackend_hidl.cpp b/binder/binderlocationbackend_hidl.cpp
 index 2517b3e..7b7170e 100644
@@ -87,24 +92,36 @@ index 4ea8220..950a45f 100644
  };
  
 diff --git a/hybrisprovider.cpp b/hybrisprovider.cpp
-index 86670aa..d1a06bb 100644
+index 86670aa..437077d 100644
 --- a/hybrisprovider.cpp
 +++ b/hybrisprovider.cpp
-@@ -253,6 +253,7 @@ HybrisProvider::HybrisProvider(QObject *parent)
+@@ -65,6 +65,11 @@ const quint32 PreferredInitialFixTime = 0;
+ const int MaxXtraServers = 3;
+ const QString XtraConfigFile = QStringLiteral("/etc/gps_xtra.ini");
+ 
++bool networkConnected(NetworkManager::State state)
++{
++    return state == NetworkManager::ReadyState || state == NetworkManager::OnlineState;
++}
++
+ void gnssXtraDownloadRequest()
+ {
+     QMetaObject::invokeMethod(staticProvider, "xtraDownloadRequest", Qt::QueuedConnection);
+@@ -253,6 +258,7 @@ HybrisProvider::HybrisProvider(QObject *parent)
      m_backend->aGnssInit();
      m_backend->gnssNiInit();
      m_backend->aGnssRilInit();
-+    m_backend->aGnssRilUpdateNetworkState(m_networkManager->globalState() == NetworkManager::OnlineState);
++    m_backend->aGnssRilUpdateNetworkState(networkConnected(m_networkManager->globalState()));
      m_backend->gnssXtraInit();
      m_backend->gnssDebugInit();
  
-@@ -898,6 +899,10 @@ void HybrisProvider::technologiesChanged()
+@@ -898,6 +904,10 @@ void HybrisProvider::technologiesChanged()
  
  void HybrisProvider::stateChanged(NetworkManager::State state)
  {
 +    qCDebug(lcGeoclueHybris) << "Network state" << state;
 +    if (m_backend)
-+        m_backend->aGnssRilUpdateNetworkState(state == NetworkManager::OnlineState);
++        m_backend->aGnssRilUpdateNetworkState(networkConnected(state));
 +
      if (state == NetworkManager::OnlineState && m_gpsStarted) {
          if (m_useForcedXtraInject) {

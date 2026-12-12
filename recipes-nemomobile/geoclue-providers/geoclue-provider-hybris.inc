@@ -12,7 +12,7 @@ SRC_URI = "git://github.com/mer-hybris/geoclue-providers-hybris.git;protocol=htt
     file://0006-binder-Report-the-network-state-to-the-GNSS-HAL.patch \
     "
 SRCREV = "0.2.40"
-PR = "r1"
+PR = "r2"
 PV = "+git${SRCPV}"
 
 DEPENDS += "geoclue libhybris libconnman-qt libqofono qofonoext"
