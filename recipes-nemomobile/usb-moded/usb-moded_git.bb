@@ -7,7 +7,6 @@ SRC_URI = "gitsm://github.com/sailfishos/usb-moded.git;protocol=https;branch=mas
            file://0001-Correct-rndis-configfs-function-name.patch \
            file://0003-usb-moded-Return-success-when-already-mounted.patch \
            file://0004-usb-moded-Move-ifconfig-to-ip.patch \
-           file://0006-android-Try-proc-bootconfig-for-serialno-before-fall.patch \
            file://0007-Keep-the-udev-watch-when-a-message-does-not-pass-the.patch \
            file://0008-Wait-longer-for-the-network-interface-of-a-network-m.patch \
            file://0009-android-Use-the-last-androidboot.serialno-on-the-comman.patch \
@@ -28,7 +27,7 @@ SRC_URI = "gitsm://github.com/sailfishos/usb-moded.git;protocol=https;branch=mas
            file://usb-moded \
            file://init_ffs \
            file://init_gfs"
-SRCREV = "4b7da5afee06332ac175a5b2772a55e416756f74"
+SRCREV = "454cbddc6cbb7276a9090be2736ca90ca94aa75a"
 PR = "r1"
 PV = "+git${SRCPV}"
 
