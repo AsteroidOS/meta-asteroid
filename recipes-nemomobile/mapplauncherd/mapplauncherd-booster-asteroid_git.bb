@@ -5,7 +5,7 @@ LIC_FILES_CHKSUM = "file://src/qmlbooster.cpp;beginline=1;endline=18;md5=7e2bc27
 
 SRC_URI = "git://github.com/AsteroidOS/mapplauncherd-booster-asteroid.git;protocol=https;branch=main"
 SRCREV = "40f3ce8e479678b4fdb275982dc53bd0835ea884"
-PR = "r1"
+PR = "r2"
 PV = "+git${SRCPV}"
 inherit qt6-qmake
 
@@ -25,6 +25,7 @@ do_install:append() {
     install -d ${D}/var/lib/environment/mapplauncherd
     echo "QT_QPA_PLATFORM=wayland-egl" > ${D}/var/lib/environment/mapplauncherd/asteroid-qt6.conf
     echo "QT_IM_MODULE=qtvirtualkeyboard" >> ${D}/var/lib/environment/mapplauncherd/asteroid-qt6.conf
+    echo "QT_WAYLAND_DISABLE_WINDOWDECORATION=1" >> ${D}/var/lib/environment/mapplauncherd/asteroid-qt6.conf
 }
 
 FILES:${PN} += "/usr/libexec/mapplauncherd/ /usr/lib/systemd/user /usr/share/booster-asteroid-qt6 /usr/lib/systemd/user/default.target.wants/"
