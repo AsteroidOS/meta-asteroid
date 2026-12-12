@@ -73,5 +73,7 @@ do_install:append() {
 
 FILES:${PN} += " ${systemd_system_unitdir} /usr/share/dbus-1/services/ /var/lib/misc/udhcpd.leases"
 
+RDEPENDS:${PN} += "android-tools-adbd"
+
 INSANE_SKIP:${PN} = "ldflags"
 INSANE_SKIP:${PN}-dbg += "buildpaths"
