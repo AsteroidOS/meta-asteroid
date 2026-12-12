@@ -7,11 +7,12 @@ LIC_FILES_CHKSUM = "file://bluebinder.c;beginline=1;endline=29;md5=ba064fbc04c56
 SRC_URI = "git://github.com/mer-hybris/bluebinder.git;branch=master;protocol=https \
            file://0001-service-fixes.patch \
            file://0002-Hold-a-wakelock-while-forwarding-HAL-packets-to-vhci.patch \
+           file://0003-Initialize-the-HAL-again-after-it-restarted.patch \
 "
 SRCREV = "c3e1b155e308f6df9c9a02dbd909a44e7319ab7d"
 PE = "1"
 PV = "1.0.20+git"
-PR = "r3"
+PR = "r4"
 
 PACKAGE_ARCH = "${MACHINE_ARCH}"
 
