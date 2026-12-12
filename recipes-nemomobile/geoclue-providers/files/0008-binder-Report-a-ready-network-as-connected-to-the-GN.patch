@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vicy-DE <maier_victor@web.de>
+Date: Sat, 12 Dec 2026 02:45:41 +0100
+Subject: [PATCH] binder: Report a ready network as connected to the GNSS HAL
+
+ConnMan reports online only after its online check succeeds. The check
+fails on working networks that announce a WPAD proxy when pacrunner is
+not installed, or when the check server cannot be reached. The HAL then
+never downloads XTRA data. Ready already means the network is up.
+
+Upstream-Status: Pending
+---
+ hybrisprovider.cpp | 9 +++++++--
+ 1 file changed, 7 insertions(+), 2 deletions(-)
+
+diff --git a/hybrisprovider.cpp b/hybrisprovider.cpp
+index d1a06bb..437077d 100644
+--- a/hybrisprovider.cpp
++++ b/hybrisprovider.cpp
+@@ -65,6 +65,11 @@ const quint32 PreferredInitialFixTime = 0;
+ const int MaxXtraServers = 3;
+ const QString XtraConfigFile = QStringLiteral("/etc/gps_xtra.ini");
+ 
++bool networkConnected(NetworkManager::State state)
++{
++    return state == NetworkManager::ReadyState || state == NetworkManager::OnlineState;
++}
++
+ void gnssXtraDownloadRequest()
+ {
+     QMetaObject::invokeMethod(staticProvider, "xtraDownloadRequest", Qt::QueuedConnection);
+@@ -253,7 +258,7 @@ HybrisProvider::HybrisProvider(QObject *parent)
+     m_backend->aGnssInit();
+     m_backend->gnssNiInit();
+     m_backend->aGnssRilInit();
+-    m_backend->aGnssRilUpdateNetworkState(m_networkManager->globalState() == NetworkManager::OnlineState);
++    m_backend->aGnssRilUpdateNetworkState(networkConnected(m_networkManager->globalState()));
+     m_backend->gnssXtraInit();
+     m_backend->gnssDebugInit();
+ 
+@@ -901,7 +906,7 @@ void HybrisProvider::stateChanged(NetworkManager::State state)
+ {
+     qCDebug(lcGeoclueHybris) << "Network state" << state;
+     if (m_backend)
+-        m_backend->aGnssRilUpdateNetworkState(state == NetworkManager::OnlineState);
++        m_backend->aGnssRilUpdateNetworkState(networkConnected(state));
+ 
+     if (state == NetworkManager::OnlineState && m_gpsStarted) {
+         if (m_useForcedXtraInject) {
