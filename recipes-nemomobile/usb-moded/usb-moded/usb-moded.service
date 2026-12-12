@@ -1,8 +1,8 @@
 [Unit]
 Description=usb-moded USB gadget controller
 DefaultDependencies=no
-Requires=dbus.socket usb-moded-gadget.service
-After=local-fs.target dbus.socket usb-moded-gadget.service
+Requires=dbus.socket
+After=local-fs.target dbus.socket
 Conflicts=shutdown.target
 
 [Service]
@@ -10,7 +10,8 @@ Type=dbus
 TimeoutSec=15
 EnvironmentFile=-/var/lib/environment/usb-moded/*.conf
 EnvironmentFile=-/run/usb-moded/*.conf
-ExecStartPre=/usr/bin/init_ffs
+# Prepares the gadget and writes the configuration, once per boot: a restart keeps both.
+ExecStartPre=/usr/bin/usb-moded-select
 ExecStart=/usr/sbin/usb_moded --systemd --force-syslog $USB_MODED_ARGS
 # usb-moded blocks mode changes until init-done. Report it only once usb-moded runs: a flag
 # file that is already there at start makes usb-moded take its start for a restart after a
