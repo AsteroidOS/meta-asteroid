@@ -12,9 +12,10 @@ SRC_URI = "gitsm://github.com/sailfishos/ngfd.git;protocol=https;branch=master \
            file://0002-ffmemless-Reserve-enough-space-for-sprintf.patch \
            file://0003-ffmemless-support-FF_PERIODIC-only-haptic-drivers.patch \
            file://0004-profile-source-vibration-gate-from-dconf.patch \
+           file://0005-haptic-add-an-alarm-type-that-ignores-the-alert-setting.patch \
            "
 SRCREV = "3372625b3a221fdbdcc3dbb225e93df34ac307c0"
-PR = "r1"
+PR = "r2"
 PV = "+git${SRCPV}"
 
 inherit autotools pkgconfig
