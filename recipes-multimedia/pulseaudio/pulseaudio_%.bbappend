@@ -11,6 +11,7 @@ SRC_URI += "file://1002-build-Install-pulsecore-headers.patch \
             file://x-maemo-route.table \
             file://stream-restore.table \
             file://client.conf \
+            file://asteroid-daemon.conf \
             file://default.pa"
 
 do_install:append() {
@@ -20,6 +21,8 @@ do_install:append() {
     fi
 
     mkdir ${D}/etc/pulse/client.conf.d/
+    install -d ${D}/etc/pulse/daemon.conf.d/
+    install -m 0644 ${UNPACKDIR}/asteroid-daemon.conf ${D}/etc/pulse/daemon.conf.d/90-asteroid.conf
     install -m 0644 ${UNPACKDIR}/default.pa ${D}/etc/pulse/default.pa
     install -m 0644 ${UNPACKDIR}/client.conf ${D}/etc/pulse/client.conf
     install -m 0644 ${UNPACKDIR}/stream-restore.table ${D}/etc/pulse/stream-restore.table
@@ -33,4 +36,4 @@ do_install:append() {
     cp -r ${UNPACKDIR}/nemo-pulseaudio-parameters ${D}/var/lib/nemo-pulseaudio-parameters
 }
 
-FILES:${PN}-server += "/usr/lib/systemd/user/default.target.wants/ /var/lib/nemo-pulseaudio-parameters"
+FILES:${PN}-server += "/usr/lib/systemd/user/default.target.wants/ /var/lib/nemo-pulseaudio-parameters ${sysconfdir}/pulse/daemon.conf.d/"
