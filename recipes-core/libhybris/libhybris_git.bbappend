@@ -4,6 +4,7 @@ SRCREV = "9f61f26c44d9a3bf62efb67d4c32a7a0c89c21ca"
 SRC_URI = "git://github.com/libhybris/libhybris;branch=master;protocol=https \
     file://0001-Remove-references-to-host-path-in-package-config-fil.patch;patchdir=.. \
     file://0002-tests-workaround-Wimplicit-function-declaration-in-s.patch;patchdir=.. \
+    file://0003-common-Keep-libhybris-common-loaded-until-exit.patch;patchdir=.. \
 "
 
 DEPENDS:append = " wayland "
