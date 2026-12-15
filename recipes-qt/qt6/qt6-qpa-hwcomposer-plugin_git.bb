@@ -19,7 +19,8 @@ SRC_URI = "git://github.com/mer-hybris/qt5-qpa-hwcomposer-plugin;protocol=https;
         file://0005-Explicitly-make-hwcomposer-a-shared-library.patch;striplevel=2 \
         file://0006-v10-Fix-refresh-rate-fallback-unit.patch;striplevel=2 \
         file://0007-v10-Make-updates-request-driven-and-vsync-paced.patch;striplevel=2 \
-        file://0008-hwc2-Leave-ON-mode-when-a-doze-update-fails.patch;striplevel=2"
+        file://0008-hwc2-Leave-ON-mode-when-a-doze-update-fails.patch;striplevel=2 \
+        file://0009-hwc2-Optionally-update-always-on-frames-in-DOZE.patch;striplevel=2"
 S = "${UNPACKDIR}/${BB_GIT_DEFAULT_DESTSUFFIX}/hwcomposer"
 
 inherit qt6-qmake pkgconfig
