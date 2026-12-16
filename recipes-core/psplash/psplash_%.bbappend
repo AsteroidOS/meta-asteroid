@@ -3,9 +3,13 @@ DEPENDS += "gdk-pixbuf-native"
 SRC_URI += "file://psplash-colors.h \
             file://psplash-bar-img.png \
             file://psplash-config.h \
+            file://psplash-img-240-132.gif \
             file://psplash-img-280-154.gif \
             file://psplash-img-320-176.gif \
+            file://psplash-img-360-198.gif \
             file://psplash-img-400-220.gif \
+            file://psplash-img-454-250.gif \
+            file://psplash-img-480-264.gif \
             file://psplash-img-280.png \
             file://psplash-img-320.png \
             file://0001-Add-alive-animated-GIF-support.patch \
