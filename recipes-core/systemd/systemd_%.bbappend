@@ -27,6 +27,8 @@ PACKAGECONFIG:remove = "rfkill"
 
 PACKAGECONFIG:remove = "timesyncd"
 
+PACKAGECONFIG:remove = "networkd"
+
 RRECOMMENDS:${PN}:remove = "udev-hwdb"
 
 ALTERNATIVE:${PN} += "usrsbinhalt usrsbinreboot usrsbinshutdown usrsbinpoweroff"
