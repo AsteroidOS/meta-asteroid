@@ -1,0 +1,52 @@
+From c4fe810b6cb11f1dbbff6234b4948947af89f38c Mon Sep 17 00:00:00 2001
+From: moWerk <mo@mowerk.net>
+Date: Fri, 27 Nov 2026 03:05:00 +0100
+Subject: [PATCH] udev: Let android_usb tracking only report a connection
+
+With android_tracking enabled, a DISCONNECTED gadget was taken as a
+charger. But the gadget can read DISCONNECTED on a pc too, for example
+at usb-moded's start or while usb-moded reconfigures it. On catfish
+(3.18), booted on a port its kernel reports as USB_CDP, the override
+turned the type into USB_DCP at usb-moded's start, and usb-moded chose
+dedicated_charger instead of the pc.
+
+Use android_usb only as evidence of a host: CONNECTED or CONFIGURED
+still mean a pc, also where the kernel reports the usb power supply
+offline (a charging downstream port on some Asus kernels). A
+disconnected gadget is left to the power supply, as without tracking.
+
+Upstream-Status: Pending
+---
+ src/usb_moded-udev.c | 16 ++++++++--------
+ 1 file changed, 8 insertions(+), 8 deletions(-)
+
+diff --git a/src/usb_moded-udev.c b/src/usb_moded-udev.c
+index 6987bbe..0239d95 100644
+--- a/src/usb_moded-udev.c
++++ b/src/usb_moded-udev.c
+@@ -1148,14 +1148,14 @@ static void umudev_evaluate_state(void)
+         }
+     }
+ 
+-    if( umudev_android_state ) {
+-        if( !strcmp(umudev_android_state, "DISCONNECTED") ) {
+-            override_type = "USB_DCP";
+-        }
+-        else {
+-            override_type   = "USB";
+-            override_online = "1";
+-        }
++    /* A connected or configured gadget means a host, so report a pc.
++     * A disconnected gadget is not taken as a charger: it also reads
++     * DISCONNECTED while usb-moded reconfigures it. That case is left
++     * to the power supply. */
++    if( umudev_android_state &&
++        strcmp(umudev_android_state, "DISCONNECTED") ) {
++        override_type   = "USB";
++        override_online = "1";
+     }
+ 
+     if( override_type && g_strcmp0(override_type, charger_type) ) {
+-- 
+2.56.0
+
