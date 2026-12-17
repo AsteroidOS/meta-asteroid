@@ -1,0 +1,77 @@
+From cfe37568a2eb86fc8158d7bea7bdd8a8fb4b27ab Mon Sep 17 00:00:00 2001
+From: "Martin Monperrus (AI-assisted)" <martin.monperrus+ai@gnieh.org>
+Date: Sun, 13 Dec 2026 23:34:07 +0100
+Subject: [PATCH] haptic: add an "alarm" type that vibrates whatever the alert
+ setting
+
+Events of haptic.type "event" are dropped when the alert vibration setting
+is off. That setting is meant for notifications: an alarm or a timer that
+does not vibrate goes unnoticed on a device without sound. Events of the
+new haptic.type "alarm" still respect an active call, but not the setting.
+
+Upstream-Status: Pending
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/include/ngf/haptic.h | 4 ++++
+ src/ngf/haptic.c         | 8 ++++++++
+ 2 files changed, 12 insertions(+)
+
+diff --git a/src/include/ngf/haptic.h b/src/include/ngf/haptic.h
+index 0b17882..1c00039 100644
+--- a/src/include/ngf/haptic.h
++++ b/src/include/ngf/haptic.h
+@@ -40,6 +40,8 @@
+  * Supported type strings are currently:
+  *   "event" - for most vibration effects
+  *   "touch" - for events that only play when user touches touchscreen.
++ *   "alarm" - for alarms and timers: plays even when alert vibration is
++ *             disabled, since an alarm that does not vibrate goes unnoticed.
+  *
+  * The haptic event type is used to filter out playback in case user has
+  * disabled the setting for certain type of haptic feedback.
+@@ -48,6 +50,7 @@
+ 
+ #define N_HAPTIC_TYPE_TOUCH       "touch"
+ #define N_HAPTIC_TYPE_EVENT       "event"
++#define N_HAPTIC_TYPE_ALARM       "alarm"
+ 
+ #define N_HAPTIC_EFFECT_KEY       "haptic.effect"
+ 
+@@ -85,6 +88,7 @@
+ #define N_HAPTIC_CLASS_UNDEFINED  (0)
+ #define N_HAPTIC_CLASS_TOUCH      (1)
+ #define N_HAPTIC_CLASS_EVENT      (2)
++#define N_HAPTIC_CLASS_ALARM      (3)
+ 
+ /**
+  * Convenience function to filter haptic depending on settings and call state
+diff --git a/src/ngf/haptic.c b/src/ngf/haptic.c
+index 02c6a0d..19f133d 100644
+--- a/src/ngf/haptic.c
++++ b/src/ngf/haptic.c
+@@ -190,6 +190,12 @@ n_haptic_can_handle (NSinkInterface *iface, NRequest *request)
+             }
+             break;
+ 
++        case N_HAPTIC_CLASS_ALARM:
++            /* Alarms vibrate whatever the alert vibration setting says:
++             * the setting is meant for notifications, and a silent alarm
++             * is missed. */
++            break;
++
+         case N_HAPTIC_CLASS_UNDEFINED:
+             /* fall through */
+         default:
+@@ -211,6 +217,8 @@ n_haptic_class_for_type (const char *haptic_type)
+         return N_HAPTIC_CLASS_TOUCH;
+     else if (!strcmp (haptic_type, N_HAPTIC_TYPE_EVENT))
+         return N_HAPTIC_CLASS_EVENT;
++    else if (!strcmp (haptic_type, N_HAPTIC_TYPE_ALARM))
++        return N_HAPTIC_CLASS_ALARM;
+ 
+     return N_HAPTIC_CLASS_UNDEFINED;
+ }
+-- 
+2.54.0
+
