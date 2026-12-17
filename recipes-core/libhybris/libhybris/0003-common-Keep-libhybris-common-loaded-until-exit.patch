@@ -1,0 +1,39 @@
+From 4a545fd92f35778d946672e27f7cfe44c115b6ab Mon Sep 17 00:00:00 2001
+From: Vicy-DE <maier_victor@web.de>
+Date: Tue, 15 Dec 2026 02:01:32 +0100
+Subject: [PATCH] common: Keep libhybris-common loaded until exit
+
+Upstream-Status: Submitted [https://github.com/libhybris/libhybris/pull/633]
+
+Android libraries loaded through the hybris linker stay mapped for the
+life of the process, their imports are bound to hooks in
+libhybris-common, and their static destructors are registered with
+glibc's __cxa_atexit. When the last glibc user of libhybris-common is
+dlclose()d, as PulseAudio does with module-droid-card on shutdown,
+glibc unmaps it, and exit() later runs those destructors into the
+missing hooks: libutils' terminate_string16() -> free() ->
+_hybris_hook_free faults on every PulseAudio exit.
+
+Link libhybris-common with -z nodelete so the hooks outlive every
+Android library that uses them.
+
+Fixes #471
+
+Signed-off-by: Vicy-DE <maier_victor@web.de>
+---
+ hybris/common/Makefile.am | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/hybris/common/Makefile.am b/hybris/common/Makefile.am
+index 9bfc1db..b2df634 100644
+--- a/hybris/common/Makefile.am
++++ b/hybris/common/Makefile.am
+@@ -101,4 +101,5 @@ libhybris_common_la_LDFLAGS = \
+ 	-lc \
+ 	-lstdc++ \
+ 	-lpthread \
++	-Wl,-z,nodelete \
+ 	-version-info "$(LT_CURRENT)":"$(LT_REVISION)":"$(LT_AGE)"
+-- 
+2.53.0
+
