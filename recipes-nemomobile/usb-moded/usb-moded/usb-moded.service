@@ -1,8 +1,8 @@
 [Unit]
 Description=usb-moded USB gadget controller
 DefaultDependencies=no
-Requires=dbus.socket
-After=local-fs.target dbus.socket
+Requires=dbus.socket usb-moded-gadget.service
+After=local-fs.target dbus.socket usb-moded-gadget.service
 Conflicts=shutdown.target
 
 [Service]
@@ -11,9 +11,13 @@ TimeoutSec=15
 EnvironmentFile=-/var/lib/environment/usb-moded/*.conf
 EnvironmentFile=-/run/usb-moded/*.conf
 ExecStartPre=/usr/bin/init_ffs
-ExecStartPre=-/bin/mkdir -p /run/systemd/boot-status/
-ExecStartPre=-/bin/touch /run/systemd/boot-status/init-done
 ExecStart=/usr/sbin/usb_moded --systemd --force-syslog $USB_MODED_ARGS
+# usb-moded blocks mode changes until init-done. Report it only once usb-moded runs: a flag
+# file that is already there at start makes usb-moded take its start for a restart after a
+# crash and stop all appsync units, adbd included, at every boot.
+ExecStartPost=-/bin/mkdir -p /run/systemd/boot-status/
+ExecStartPost=-/bin/touch /run/systemd/boot-status/init-done
+ExecStartPost=-/usr/bin/dbus-send --system --type=signal /com/nokia/startup/signal com.nokia.startup.signal.init_done
 Restart=always
 ExecReload=/bin/kill -HUP $MAINPID
 BusName=com.meego.usb_moded

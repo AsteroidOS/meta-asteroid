@@ -1,0 +1,43 @@
+From 1e5049d6fa10edb081bebe013395d352eb9b1150 Mon Sep 17 00:00:00 2001
+From: moWerk <mo@mowerk.net>
+Date: Fri, 27 Nov 2026 01:50:00 +0100
+Subject: [PATCH] android: Use the last androidboot.serialno on the command
+ line
+
+The bootloader appends its arguments after the ones stored in the boot
+image. Some boot images carry an androidboot.serialno of their own,
+copied from a single device when the port was made, so /proc/cmdline
+holds the key twice and the first value is the same for every unit of
+that model. usb-moded took the first one, and the USB serial then no
+longer matched the device.
+
+Take the last occurrence, the one the bootloader added. With a single
+androidboot.serialno nothing changes.
+
+Upstream-Status: Pending
+---
+ src/usb_moded-android.c | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/src/usb_moded-android.c b/src/usb_moded-android.c
+index 2d678ed..23909e0 100644
+--- a/src/usb_moded-android.c
++++ b/src/usb_moded-android.c
+@@ -168,7 +168,13 @@ android_get_serial_from_cmdline(void)
+     if( !(data = android_read_file(path)) )
+         goto EXIT;
+ 
+-    if( !(beg = strstr(data, find)) )
++    /* The bootloader appends its arguments after the ones stored in the
++     * boot image, so when the key occurs more than once the last value
++     * is the device's own serial. */
++    for( char *hit = data; (hit = strstr(hit, find)); hit += sizeof find - 1 )
++        beg = hit;
++
++    if( !beg )
+         goto EXIT;
+ 
+     beg += sizeof find - 1;
+-- 
+2.56.0
+

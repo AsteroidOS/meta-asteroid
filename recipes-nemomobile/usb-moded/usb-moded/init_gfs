@@ -1,20 +1,95 @@
 #!/bin/sh
+# Prepare the configfs USB gadget that usb-moded drives. Run by usb-moded-select when the kernel
+# has a configfs gadget.
+#
+# usb-moded only uses configfs when its gadget directory and UDC file exist when it starts,
+# so this script, run before usb-moded and adbd, leaves an empty gadget "g1": ids, strings,
+# one configuration "b.1", and the function instances the modes use. usb-moded then links
+# the functions of the selected mode into b.1 and binds the UDC. It is the only writer
+# from then on.
+#
+# Whatever an earlier stage left behind (the initramfs, android-gadget-setup) is unbound and
+# removed first, so two gadgets never compete for the one UDC.
 
-serial="$(cat /proc/cmdline | sed 's/.*androidboot.serialno=//' | sed 's/ .*//')"
+CONFIGFS=/sys/kernel/config
+GADGETS=$CONFIGFS/usb_gadget
+G=$GADGETS/g1
 
-mkdir -p /config
-mount -t configfs none /config
-mkdir -p /config/usb_gadget/g1
+log() { echo "init_gfs: $*"; }
 
-echo 0x0e8d > /config/usb_gadget/g1/idVendor
-echo 0x0010 > /config/usb_gadget/g1/idProduct
+# androidboot.serialno from the kernel command line (the last one: the bootloader appends
+# its own after any the boot image carries), then from bootconfig, where GKI bootloaders
+# put it. Only the value: never the whole line when the key is absent.
+serial=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^androidboot\.serialno=//p' | tail -n 1)
+[ -z "$serial" ] && [ -r /proc/bootconfig ] &&
+    serial=$(sed -n 's/^androidboot\.serialno *= *"*\([^"]*\)"*$/\1/p' /proc/bootconfig | head -n 1)
+[ -z "$serial" ] && serial=$(cut -c 1-16 /etc/machine-id 2>/dev/null)
+[ -z "$serial" ] && serial=0123456789ABCDEF
 
-mkdir -p /config/usb_gadget/g1/UDC
+mountpoint -q $CONFIGFS || mount -t configfs none $CONFIGFS || { log "no configfs"; exit 1; }
+[ -d $GADGETS ] || { log "no usb_gadget in configfs"; exit 1; }
 
-mkdir /config/usb_gadget/g1/strings/0x409
-echo $serial > /config/usb_gadget/g1/strings/0x409/serialnumber
-echo AsteroidOS > /config/usb_gadget/g1/strings/0x409/manufacturer
-hostname > /config/usb_gadget/g1/strings/0x409/product
+# Unbind every gadget, take apart all but g1, and empty g1's configurations.
+for u in $GADGETS/*/UDC; do
+    [ -e "$u" ] || continue
+    [ -n "$(cat "$u" 2>/dev/null)" ] && { log "unbinding ${u%/UDC}"; echo "" > "$u" 2>/dev/null; }
+done
 
-mkdir -p /config/usb_gadget/g1/configs/b.1/strings/0x409
-mkdir -p /config/usb_gadget/g1/functions/
+clear_configs() {
+    for c in "$1"/configs/*; do
+        [ -d "$c" ] || continue
+        for l in "$c"/*; do [ -L "$l" ] && rm -f "$l"; done
+        [ "$2" = keep-b1 ] && [ "${c##*/}" = b.1 ] && continue
+        rmdir "$c"/strings/* 2>/dev/null
+        rmdir "$c" 2>/dev/null
+    done
+}
+
+for g in $GADGETS/*; do
+    [ -d "$g" ] || continue
+    if [ "$g" = "$G" ]; then
+        clear_configs "$g" keep-b1
+        continue
+    fi
+    log "removing gadget ${g##*/}"
+    clear_configs "$g"
+    for f in "$g"/functions/*; do rmdir "$f" 2>/dev/null; done
+    rmdir "$g"/strings/* 2>/dev/null
+    rmdir "$g" 2>/dev/null || log "could not remove $g"
+done
+
+# A FunctionFS mount left by an earlier stage belongs to an adbd that is gone.
+if mountpoint -q /dev/usb-ffs/adb; then
+    umount /dev/usb-ffs/adb 2>/dev/null || umount -l /dev/usb-ffs/adb 2>/dev/null
+fi
+
+mkdir -p $G/strings/0x409 $G/configs/b.1/strings/0x409 || exit 1
+echo 0x18d1 > $G/idVendor
+echo 0x0a03 > $G/idProduct    # usb-moded writes the id of each mode
+echo "$serial" > $G/strings/0x409/serialnumber
+echo AsteroidOS > $G/strings/0x409/manufacturer
+hostname > $G/strings/0x409/product
+echo AsteroidOS > $G/configs/b.1/strings/0x409/configuration
+
+# FunctionFS instance for adbd; adbd-prepare mounts it at /dev/usb-ffs/adb.
+mkdir -p $G/functions/ffs.adb || log "cannot create ffs.adb"
+
+# The network function of developer_mode: NCM if the kernel has it, else RNDIS. The one that
+# worked goes to /run/usb-moded/net for usb-moded-select. A fixed, locally administered MAC
+# pair derived from the serial keeps the host's interface name and address stable across
+# boots; the kernel would draw random ones every time.
+net=none
+for n in ncm rndis; do
+    f=$G/functions/$n.usb0
+    if mkdir -p "$f" 2>/dev/null; then
+        net=$n
+        h=$(echo "$serial" | md5sum | cut -c 1-10 | sed 's/../&:/g; s/:$//')
+        echo "02:$h" > "$f/dev_addr" 2>/dev/null
+        echo "06:$h" > "$f/host_addr" 2>/dev/null
+        break
+    fi
+done
+mkdir -p /run/usb-moded && echo $net > /run/usb-moded/net
+
+log "g1 ready (serial $serial, network $net)"
+exit 0

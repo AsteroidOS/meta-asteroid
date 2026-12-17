@@ -44,7 +44,7 @@ index ba39948..e0be954 100644
 +            }
 +        }
 +
-+        snprintf(command, sizeof command,"ip addr add %s/%d dev %s", address, cidr, interface);
++        snprintf(command, sizeof command,"ip addr replace %s/%d dev %s", address, cidr, interface);
 +        if( common_system(command) != 0 )
 +            goto EXIT;
 +

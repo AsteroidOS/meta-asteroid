@@ -7,7 +7,22 @@ SRC_URI = "gitsm://github.com/sailfishos/usb-moded.git;protocol=https;branch=mas
            file://0001-Correct-rndis-configfs-function-name.patch \
            file://0003-usb-moded-Return-success-when-already-mounted.patch \
            file://0004-usb-moded-Move-ifconfig-to-ip.patch \
+           file://0006-android-Try-proc-bootconfig-for-serialno-before-fall.patch \
+           file://0007-Keep-the-udev-watch-when-a-message-does-not-pass-the.patch \
+           file://0008-Wait-longer-for-the-network-interface-of-a-network-m.patch \
+           file://0009-android-Use-the-last-androidboot.serialno-on-the-comman.patch \
+           file://0010-udev-Let-android_usb-tracking-only-report-a-connecti.patch \
+           file://0011-appsync-Wait-for-pre-enumeration-units-to-be-up-not-.patch \
+           file://0012-network-Drop-the-IPv4-address-when-a-network-mode-e.patch \
            file://usb-moded.service \
+           file://usb-moded-gadget.service \
+           file://asteroid-defaults.ini \
+           file://50-usb-moded.conf \
+           file://usb-moded-adbd.service \
+           file://adbd-prepare.service \
+           file://usb-moded-select \
+           file://android \
+           file://configfs \
            file://com.meego.usb_moded.service \
            file://udhcp-daemon.service \
            file://usb-moded \
@@ -40,12 +55,34 @@ do_install:append() {
     install -m 644 -D debian/usb_moded.conf ${D}/etc/dbus-1/system.d/usb_moded.conf
     install -d ${D}/etc/modprobe.d
     echo "options g_file_storage stall=0 removable=1" > ${D}/etc/modprobe.d/usb_moded.conf
+    # The configuration for both USB gadget stacks. usb-moded-select picks one at boot and
+    # links it into /run/usb-moded; /etc/usb-moded points there.
+    A=${D}/usr/share/usb-moded/asteroid
+    for stack in android configfs; do
+        install -d $A/$stack/dyn-modes $A/$stack/run
+        install -m 644 ${UNPACKDIR}/$stack/dyn-modes/*.ini $A/$stack/dyn-modes/
+        install -m 644 ${UNPACKDIR}/$stack/run/*.ini $A/$stack/run/
+        install -m 644 ${UNPACKDIR}/$stack/stack.ini $A/$stack/stack.ini
+    done
+    install -d $A/common/run
+    install -m 644 ${UNPACKDIR}/usb-moded/run/adb-prepare-developer.ini ${UNPACKDIR}/usb-moded/run/udhcpd-developer-mode.ini $A/common/run/
+
     install -d ${D}/etc/usb-moded
-    install -d ${D}/etc/usb-moded/run
-    install -d ${D}/etc/usb-moded/dyn-modes
-    install -m 644 -D ${UNPACKDIR}/usb-moded/usb-moded.ini ${D}/etc/usb-moded/usb-moded.ini
-    install -m 644 -D ${UNPACKDIR}/usb-moded/run/* ${D}/etc/usb-moded/run/
-    install -m 644 -D ${UNPACKDIR}/usb-moded/dyn-modes/* ${D}/etc/usb-moded/dyn-modes/
+    # Defaults live outside usb-moded.ini: usb-moded deletes that file after migrating it.
+    install -m 644 ${UNPACKDIR}/asteroid-defaults.ini ${D}/etc/usb-moded/10-asteroid-defaults.ini
+    # Real directories, so a package upgrade from the old layout works; each file links to
+    # what usb-moded-select put in /run (a mode the watch lacks stays a dangling link).
+    install -d ${D}/etc/usb-moded/dyn-modes ${D}/etc/usb-moded/run
+    for f in adb_mode developer_mode; do
+        ln -s /run/usb-moded/dyn-modes/$f.ini ${D}/etc/usb-moded/dyn-modes/$f.ini
+    done
+    install -m 644 ${UNPACKDIR}/usb-moded/run/adb-prepare.ini ${D}/etc/usb-moded/run/
+    for f in adb-prepare-developer udhcpd-developer-mode adb-startserver adb-startserver-developer; do
+        ln -s /run/usb-moded/run/$f.ini ${D}/etc/usb-moded/run/$f.ini
+    done
+    ln -s /run/usb-moded/20-asteroid-stack.ini ${D}/etc/usb-moded/20-asteroid-stack.ini
+    # Read by tools that need to know usb-moded owns the gadget, and which stack it found.
+    ln -s /run/usb-moded/asteroid-usb.conf ${D}/etc/usb-moded/asteroid-usb.conf
 
     touch ${D}/etc/modprobe.d/g_ether.conf
     touch ${D}/etc/udhcpd.conf
@@ -53,6 +90,10 @@ do_install:append() {
     install -d ${D}${systemd_system_unitdir}/multi-user.target.wants/
     install -m 644 -D ${UNPACKDIR}/usb-moded.service ${D}${systemd_system_unitdir}/usb-moded.service
     ln -s ../usb-moded.service ${D}${systemd_system_unitdir}/multi-user.target.wants/usb-moded.service
+    # Finds the stack and prepares the gadget, before adbd and usb-moded.
+    install -m 644 ${UNPACKDIR}/usb-moded-gadget.service ${D}${systemd_system_unitdir}/
+    install -d ${D}${systemd_system_unitdir}/sysinit.target.wants/
+    ln -s ../usb-moded-gadget.service ${D}${systemd_system_unitdir}/sysinit.target.wants/usb-moded-gadget.service
     install -m 644 -D ${UNPACKDIR}/udhcp-daemon.service ${D}${systemd_system_unitdir}/udhcp-daemon.service
 
     install -d ${D}/usr/share/dbus-1/services/
@@ -61,11 +102,15 @@ do_install:append() {
     install -m 644 -D systemd/usb-moded.conf ${D}/etc/tmpfiles.d/usb-moded.conf
 
     install -m 755 -D systemd/adbd-functionfs.sh ${D}/usr/sbin/adbd-functionfs.sh
-    install -m 644 -D systemd/adbd-prepare.service ${D}${systemd_system_unitdir}/adbd-prepare.service
+    install -m 644 ${UNPACKDIR}/adbd-prepare.service ${D}${systemd_system_unitdir}/adbd-prepare.service
+    install -m 644 ${UNPACKDIR}/usb-moded-adbd.service ${D}${systemd_system_unitdir}/
+    install -d ${D}${systemd_system_unitdir}/android-tools-adbd.service.d
+    install -m 644 ${UNPACKDIR}/50-usb-moded.conf ${D}${systemd_system_unitdir}/android-tools-adbd.service.d/
 
     install -d ${D}/usr/bin/
     install -m 755 ${UNPACKDIR}/init_ffs ${D}/usr/bin/init_ffs
     install -m 755 ${UNPACKDIR}/init_gfs ${D}/usr/bin/init_gfs
+    install -m 755 ${UNPACKDIR}/usb-moded-select ${D}/usr/bin/usb-moded-select
 
     install -d ${D}/var/lib/misc/
     touch ${D}/var/lib/misc/udhcpd.leases
