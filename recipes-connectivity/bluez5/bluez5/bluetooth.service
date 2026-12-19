@@ -6,7 +6,7 @@ ConditionPathIsDirectory=/sys/class/bluetooth
 [Service]
 Type=dbus
 BusName=org.bluez
-ExecStart=/usr/libexec/bluetooth/bluetoothd -E --noplugin=sap
+ExecStart=/usr/libexec/bluetooth/bluetoothd -E --noplugin=sap -f /etc/bluetooth/device.conf
 NotifyAccess=main
 #WatchdogSec=10
 Restart=on-failure
