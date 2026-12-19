@@ -29,7 +29,7 @@ DEPENDS += " \
     dbus \
     dbus-glib \
     libngf-qt \
-    mce \
+    mcedevel \
     mce-qt6 \
     usb-moded-qt6 \
     systemd \
