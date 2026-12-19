@@ -18,6 +18,8 @@ SRCREV = "3372625b3a221fdbdcc3dbb225e93df34ac307c0"
 PR = "r2"
 PV = "+git${SRCPV}"
 
+PACKAGE_ARCH = "${MACHINE_ARCH}"
+
 inherit autotools pkgconfig
 
 B = "${S}"
