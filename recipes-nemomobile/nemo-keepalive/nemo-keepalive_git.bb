@@ -12,7 +12,7 @@ PR = "r1"
 PV = "+git${SRCPV}"
 inherit qt6-qmake pkgconfig
 
-DEPENDS += "libiphb qtbase mce glib-2.0 qtdeclarative"
+DEPENDS += "libiphb qtbase mcedevel glib-2.0 qtdeclarative"
 
 FILES:${PN}-dbg += "/opt /usr/share/ /usr/lib/qml/org/nemomobile/keepalive/.debug/ /usr/bin/"
 FILES:${PN} += "/usr/lib/"
