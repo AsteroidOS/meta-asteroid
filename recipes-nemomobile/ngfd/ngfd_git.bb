@@ -14,8 +14,10 @@ SRC_URI = "gitsm://github.com/sailfishos/ngfd.git;protocol=https;branch=master \
            file://0004-profile-source-vibration-gate-from-dconf.patch \
            "
 SRCREV = "3372625b3a221fdbdcc3dbb225e93df34ac307c0"
-PR = "r1"
+PR = "r2"
 PV = "+git${SRCPV}"
+
+PACKAGE_ARCH = "${MACHINE_ARCH}"
 
 inherit autotools pkgconfig
 
