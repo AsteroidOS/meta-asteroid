@@ -8,8 +8,11 @@ SRC_URI = "git://github.com/mer-hybris/nfcd-binder-plugin.git;protocol=https;bra
            file://0002-Run-coreInitialized-and-prediscover-before-reporting-.patch \
            "
 SRCREV = "ee270922a39d3730226936d7e78896dd508400be"
-PR = "r1"
+PR = "r2"
 PV = "+git${SRCPV}"
+
+PACKAGE_ARCH = "${MACHINE_ARCH}"
+
 B = "${S}"
 
 DEPENDS = "libgbinder glib-2.0 libglibutil nfcd libncicore libnciplugin"
