@@ -8,7 +8,7 @@ SRCREV = "7fb63aa8258fd96bf121fa4f28c03aa43f7dc703"
 PR = "r1"
 PV = "+git${SRCPV}"
 
-DEPENDS += "qtbase qtdeclarative mce"
+DEPENDS += "qtbase qtdeclarative mcedevel"
 inherit qt6-qmake pkgconfig
 
 FILES:${PN} += "/usr/lib/qml/Nemo/Mce/"
