@@ -29,9 +29,7 @@ load-module module-stream-restore-nemo restore_device=no restore_volume=yes rest
 
 load-module module-match table=/etc/pulse/x-maemo-match.table key=application.name
 
-.ifexists module-droid-card.so
-load-module module-droid-card source_channel_map=mono
-.endif
+.include /etc/pulse/default.pa.d
 
 ### Automatically load driver modules for Bluetooth hardware
 .ifexists module-bluetooth-policy.so

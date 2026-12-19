@@ -1,0 +1,3 @@
+.ifexists module-droid-card.so
+load-module module-droid-card source_channel_map=mono
+.endif
