@@ -15,8 +15,10 @@ SRC_URI = "gitsm://github.com/sailfishos/mce.git;protocol=https;branch=master \
     file://builtin-gconf.values \
     file://mce.service"
 SRCREV = "51135ea73ae162ec7708415801505e10a6f3fe5f"
-PR = "r1"
+PR = "r2"
 PV = "+git${SRCPV}"
+
+PACKAGE_ARCH = "${MACHINE_ARCH}"
 
 inherit pkgconfig
 
