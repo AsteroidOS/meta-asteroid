@@ -12,7 +12,7 @@ SRCREV = "ab78f9c1945505c06beb3662878b6be9781565bd"
 PR = "r1"
 PV = "+git${SRCPV}"
 
-DEPENDS += "qtbase libdsme glib-2.0 libngf libiphb systemd dbus dbus-glib mce cryptsetup"
+DEPENDS += "qtbase libdsme glib-2.0 libngf libiphb systemd dbus dbus-glib mcedevel cryptsetup"
 inherit autotools pkgconfig
 
 B = "${S}"
