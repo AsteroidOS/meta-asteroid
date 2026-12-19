@@ -8,7 +8,7 @@ SRC_URI = "git://github.com/mer-hybris/libncicore.git;protocol=https;branch=mast
            file://0002-Poll-in-passive-mode-only-for-reader-writer.patch \
            "
 SRCREV = "7063aead7fb89938d5c248c1695f2dd657341da0"
-PR = "r1"
+PR = "r2"
 PV = "+git${SRCPV}"
 
 DEPENDS += "glib-2.0 libglibutil glib-2.0-native"
