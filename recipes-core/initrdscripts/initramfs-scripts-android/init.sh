@@ -11,8 +11,14 @@ info() {
 fail() {
     echo "Failed" > /dev/ttyprintk
     echo "$1" > /dev/ttyprintk
-    echo "Waiting for 15 seconds before rebooting ..." > /dev/ttyprintk
-    sleep 15s
+    # Rebooting would loop on a damaged root file system. With the charge-only
+    # mode, charge instead; holding the power key there tries again.
+    if [ -x /charger-mode ] && /charger-mode --supported; then
+        /charger-mode --failed
+    else
+        echo "Waiting for 15 seconds before rebooting ..." > /dev/ttyprintk
+        sleep 15s
+    fi
     reboot
 }
 
@@ -69,6 +75,12 @@ if [ -x /usr/bin/msm-fb-refresher ] ; then
 fi
 
 /usr/bin/psplash --angle $rotation --no-console-switch &
+
+# Charge-only mode: when a charger switched the watch on, only charge. It ends
+# with a restart into the system or a power-off.
+if [ -x /charger-mode ] && /charger-mode --detect; then
+    /charger-mode
+fi
 
 # The sdcard partition may be the rootfs itself or contain a loop file
 info "Mounting sdcard..."
