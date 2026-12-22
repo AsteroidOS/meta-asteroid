@@ -1,0 +1,35 @@
+Subject: [PATCH] rtnl: track legacy Qualcomm raw IP interfaces
+
+Track address events on Catshark rmnet_data0. Its Android kernel
+reports hardware type 530.
+
+Upstream-Status: Pending
+
+--- a/src/rtnl.c
++++ b/src/rtnl.c
+@@ -41,6 +41,9 @@
+ #include <glib.h>
+ 
+ #include "connman.h"
++
++/* Raw IP type used by older Qualcomm Android kernels. */
++#define ARPHRD_RAWIP_LEGACY 530
+ 
+ #ifndef ARPHRD_PHONET_PIPE
+ #define ARPHRD_PHONET_PIPE (821)
+@@ -450,6 +453,7 @@
+ 	case ARPHRD_LOOPBACK:
+ 	case ARPHRD_PHONET_PIPE:
+ 	case ARPHRD_PPP:
++	case ARPHRD_RAWIP_LEGACY:
+ 	case ARPHRD_NONE:
+ 		__connman_ipconfig_newlink(index, type, flags,
+ 							str, mtu, &stats);
+@@ -538,6 +542,7 @@
+ 	case ARPHRD_LOOPBACK:
+ 	case ARPHRD_PHONET_PIPE:
+ 	case ARPHRD_PPP:
++	case ARPHRD_RAWIP_LEGACY:
+ 	case ARPHRD_NONE:
+ 		__connman_ipconfig_dellink(index, &stats);
+ 		break;
