@@ -1,0 +1,24 @@
+Subject: [PATCH] ofono: handle IPv6-only static settings
+
+An oFono dual-stack context can report a static IPv4 method without
+an address when the carrier supplies only IPv6. Treat that family as
+off rather than configuring a null address.
+
+Upstream-Status: Pending
+
+--- a/plugins/ofono.c
++++ b/plugins/ofono.c
+@@ -880,6 +880,13 @@
+ 
+ 	if (context->ipv4_method != CONNMAN_IPCONFIG_METHOD_FIXED)
+ 		goto out;
++
++	/* An IPv6-only context may report static IPv4 without an address. */
++	if (!address || !*address) {
++		context->ipv4_method = CONNMAN_IPCONFIG_METHOD_OFF;
++		g_clear_pointer(&context->ipv4_nameservers, g_free);
++		goto out;
++	}
+ 
+ 	context->ipv4_address = connman_ipaddress_alloc(AF_INET);
+ 	if (!context->ipv4_address) {
