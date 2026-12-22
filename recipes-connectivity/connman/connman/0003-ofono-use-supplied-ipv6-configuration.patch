@@ -1,0 +1,35 @@
+Subject: [PATCH] ofono: use supplied IPv6 configuration
+
+When the modem supplies an IPv6 address, prefix and gateway, use
+the complete configuration rather than waiting for SLAAC again.
+Keep automatic configuration for incomplete settings.
+
+Upstream-Status: Pending
+
+--- a/plugins/ofono.c
++++ b/plugins/ofono.c
+@@ -329,7 +329,11 @@
+ 	connman_service_create_ip6config(service, index);
+ 	connman_network_set_ipv6_method(context->network, method);
+ 
+-	if (method == CONNMAN_IPCONFIG_METHOD_AUTO) {
++	if (method == CONNMAN_IPCONFIG_METHOD_FIXED) {
++		connman_network_set_ipaddress(context->network,
++						context->ipv6_address);
++		setip = true;
++	} else if (method == CONNMAN_IPCONFIG_METHOD_AUTO) {
+ 		setip = true;
+ 	}
+ 
+@@ -973,7 +977,10 @@
+ 	if (index < 0)
+ 		goto out;
+ 
+-	context->ipv6_method = CONNMAN_IPCONFIG_METHOD_AUTO;
++	if (address && *address && gateway && *gateway && prefix_length)
++		context->ipv6_method = CONNMAN_IPCONFIG_METHOD_FIXED;
++	else
++		context->ipv6_method = CONNMAN_IPCONFIG_METHOD_AUTO;
+ 
+ 	context->ipv6_address =
+ 		connman_ipaddress_alloc(AF_INET6);
