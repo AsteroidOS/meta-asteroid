@@ -1,0 +1,50 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: moWerk <mo@mowerk.net>
+Date: Wed, 23 Dec 2026 13:35:47 +0100
+Subject: [PATCH] appsync: Start pre-enumeration units with systemctl start
+
+StartUnit returns as soon as systemd has queued the start job, and
+usb-moded went on to enumerate the gadget while the unit could still
+be starting. On configfs, a FunctionFS function cannot be bound before
+its daemon has written its descriptors, so adbd has to be up first.
+
+systemctl start returns once the start job has finished. A failure is
+logged by common_system().
+
+Upstream-Status: Pending
+---
+ src/usb_moded-appsync.c | 11 ++++++-----
+ 1 file changed, 6 insertions(+), 5 deletions(-)
+
+diff --git a/src/usb_moded-appsync.c b/src/usb_moded-appsync.c
+index f950d35..acc7824 100644
+--- a/src/usb_moded-appsync.c
++++ b/src/usb_moded-appsync.c
+@@ -30,6 +30,7 @@
+ #include "usb_moded-appsync.h"
+ 
+ #include "usb_moded.h"
++#include "usb_moded-common.h"
+ #include "usb_moded-log.h"
+ #include "usb_moded-systemd.h"
+ 
+@@ -500,11 +501,11 @@ int appsync_activate_pre(const char *mode)
+             log_debug("launching pre-enum-app %s", application->name);
+             if(application->systemd)
+             {
+-                if(!systemd_control_service(application->name, SYSTEMD_START)) {
+-                    log_debug("systemd pre-enum-app %s failed", application->name);
+-                    ret = 1;
+-                    goto cleanup;
+-                }
++                /* systemctl start returns once the start job has finished,
++                 * so the unit is up before the gadget is enumerated. */
++                gchar *command = g_strdup_printf("systemctl start %s", application->name);
++                common_system(command);
++                g_free(command);
+                 appsync_mark_active_locked(application->name, 0);
+             }
+             else if(application->launch)
+-- 
+2.98.0
+
