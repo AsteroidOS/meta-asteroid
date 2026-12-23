@@ -1,0 +1,41 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: moWerk <mo@mowerk.net>
+Date: Wed, 23 Dec 2026 19:29:27 +0100
+Subject: [PATCH] config-parser-xml: Skip included files that do not exist
+
+Some vendor audio policies include a file that is not on the vendor
+partition, such as usb_audio_policy_configuration.xml. The whole
+configuration was then rejected, and with it every sink and source.
+Log a warning and skip such an include. An included file that exists
+but does not parse is still an error.
+
+Upstream-Status: Pending
+---
+ src/common/config-parser-xml.c | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/src/common/config-parser-xml.c b/src/common/config-parser-xml.c
+index 7571e85..8999f10 100644
+--- a/src/common/config-parser-xml.c
++++ b/src/common/config-parser-xml.c
+@@ -1151,6 +1151,17 @@ pa_droid_config_audio *pa_parse_droid_audio_config_xml(const char *filename) {
+             if (data.current_include->href[0] != '/')
+                 fn = build_path(filename, data.current_include->href);
+ 
++            /* Vendors ship policies that include files missing from the
++             * partition (usb_audio_policy_configuration.xml): skip those
++             * modules instead of rejecting the whole configuration. An
++             * include that exists but does not parse is still an error. */
++            if (access(fn ? fn : data.current_include->href, F_OK) != 0) {
++                pa_log_warn("Included file %s not found, skipping.",
++                            fn ? fn : data.current_include->href);
++                pa_xfree(fn);
++                continue;
++            }
++
+             ret = parse_file(&data, &element_parse_modules, fn ? fn : data.current_include->href);
+ 
+             pa_assert(!data.current_module);
+-- 
+2.98.0
+
