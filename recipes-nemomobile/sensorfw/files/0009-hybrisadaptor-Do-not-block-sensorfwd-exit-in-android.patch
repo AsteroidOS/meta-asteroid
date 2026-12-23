@@ -1,0 +1,54 @@
+From 60f615a61d2a7396084a2c3333049cf5cd3465c5 Mon Sep 17 00:00:00 2001
+From: techtrest <202688290+techtrest@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 15:53:32 +0000
+Subject: [PATCH] hybrisadaptor: Do not block sensorfwd exit in android hal
+ close
+
+The event reader thread is terminated with pthread_cancel() while it is
+inside the hal poll(). If the hal holds an internal lock at that point,
+the lock is never released, and the sensors_close() done on exit can
+wait for it forever.
+
+On tetra this makes every shutdown and reboot wait for the 90 seconds
+systemd stop timeout. See
+https://github.com/AsteroidOS/meta-smartwatch/issues/118
+
+The hal device is closed only when sensorfwd is about to exit, so leave
+it open and let the process exit release it. Sensors are still stopped
+as before.
+
+Upstream-Status: Submitted [https://github.com/sailfishos/sensorfw/pull/41]
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ core/hybrisadaptor.cpp | 15 +++++++--------
+ 1 file changed, 7 insertions(+), 8 deletions(-)
+
+diff --git a/core/hybrisadaptor.cpp b/core/hybrisadaptor.cpp
+index 2c875ef..331c8c3 100644
+--- a/core/hybrisadaptor.cpp
++++ b/core/hybrisadaptor.cpp
+@@ -652,14 +652,13 @@ void HybrisManager::cleanup()
+     delete[] m_sensorArray;
+     m_sensorArray = NULL;
+ #else
+-    if (m_halDevice) {
+-        qCInfo(lcSensorFw) << "close sensor device";
+-        int errorCode = sensors_close_1(m_halDevice);
+-        if (errorCode != 0) {
+-            qCWarning(lcSensorFw) << "sensors_close() failed:" << strerror(-errorCode);
+-        }
+-        m_halDevice = NULL;
+-    }
++    /* This is executed only when sensorfwd is about to exit. The event
++     * reader thread may have been cancelled while it was holding locks
++     * internal to the android hal, in which case sensors_close() would
++     * block forever. All sensors have already been stopped above, and
++     * the rest gets released on process exit -> leave the device open.
++     */
++    m_halDevice = NULL;
+ #endif
+ 
+     delete[] m_sensorState;
+-- 
+2.43.0
+
