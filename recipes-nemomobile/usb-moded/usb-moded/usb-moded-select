@@ -1,0 +1,136 @@
+#!/bin/sh
+# Find out which USB gadget stack this kernel offers, prepare it, and write the part of
+# usb-moded's configuration that depends on it to /run/usb-moded/asteroid-stack.ini, which
+# /etc/usb-moded/20-asteroid-stack.ini links to. One image works on every watch and a new port
+# needs no setting. Runs before usb-moded (ExecStartPre), once per boot: when usb-moded
+# restarts, the configuration from the first run is still there and nothing is redone.
+#
+# android_usb:  /sys/class/android_usb/android0 with an enable switch. Network function: RNDIS
+#               when the kernel has it, interface rndis0. Default mode: adb_mode.
+# configfs:     otherwise, when the kernel has a configfs gadget and a UDC. Gadget g1 gets the
+#               FunctionFS instance for adbd and the network function the kernel has (NCM, else
+#               RNDIS), interface usb0. usb-moded uses them for the mode files' "ffs" and
+#               "rndis". Default mode: developer_mode, or adb_mode without a network function.
+#
+# android_usb is checked first: some android_usb kernels (wren, sawfish) also have the configfs
+# usb_gadget directory but no FunctionFS for it, so a configfs gadget never comes up there. The
+# configfs kernels have an android0 device too, but without an enable switch (only its state,
+# for uevents).
+
+R=/run/usb-moded
+CONFIGFS=/sys/kernel/config
+GADGETS=$CONFIGFS/usb_gadget
+G=$GADGETS/g1
+FFS=/dev/usb-ffs/adb
+
+[ -e $R/asteroid-usb.conf ] && exit 0
+
+log() { echo "usb-moded-select: $*"; }
+
+mkdir -p $R
+mountpoint -q $CONFIGFS || mount -t configfs none $CONFIGFS 2>/dev/null
+# A kernel that builds the gadget framework as a module has no usb_gadget directory before
+# libcomposite is loaded.
+[ -d $GADGETS ] || modprobe libcomposite 2>/dev/null
+
+if [ -e /sys/class/android_usb/android0/enable ]; then
+    stack=android
+elif [ -d $GADGETS ] && [ -n "$(ls /sys/class/udc 2>/dev/null)" ]; then
+    stack=configfs
+else
+    stack=none
+fi
+
+# usb-moded sets the serial number from androidboot.serialno (command line, then bootconfig).
+# A watch whose bootloader passes none gets the start of its machine-id, written to g1 here.
+# The NCM MACs come from the same value, so the host keeps one interface name and address for
+# the watch.
+serial=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^androidboot\.serialno=//p' | head -n 1)
+[ -z "$serial" ] && [ -r /proc/bootconfig ] &&
+    serial=$(sed -n 's/^androidboot\.serialno *= *"*\([^"]*\)"*$/\1/p' /proc/bootconfig | head -n 1)
+[ -z "$serial" ] && serial=$(cut -c 1-16 /etc/machine-id 2>/dev/null)
+[ -z "$serial" ] && serial=0123456789ABCDEF
+
+manufacturer=AsteroidOS
+product=$(hostname)
+net=none
+iface=
+
+prepare_configfs() {
+    # Only a debug-ramdisk or install boot leaves a gadget behind; free the UDC if g1 holds it.
+    [ -n "$(cat $G/UDC 2>/dev/null)" ] && echo "" > $G/UDC
+    mkdir -p $G/strings/0x409 $G/configs/b.1/strings/0x409 || return 1
+    echo "$serial" > $G/strings/0x409/serialnumber
+    echo AsteroidOS > $G/configs/b.1/strings/0x409/configuration
+    mkdir -p $G/functions/ffs.adb || log "cannot create ffs.adb"
+
+    # NCM if the kernel has it, else RNDIS. NCM gets a fixed, locally administered MAC pair:
+    # the kernel would draw random ones at every boot.
+    h=$(echo "$serial" | md5sum | cut -c 1-10 | sed 's/../&:/g; s/:$//')
+    for n in ncm rndis; do
+        if mkdir -p $G/functions/$n.usb0 2>/dev/null; then
+            net=$n
+            iface=usb0
+            if [ $n = ncm ]; then
+                echo "02:$h" > $G/functions/ncm.usb0/dev_addr 2>/dev/null
+                echo "06:$h" > $G/functions/ncm.usb0/host_addr 2>/dev/null
+            fi
+            break
+        fi
+    done
+}
+
+prepare_android() {
+    A=/sys/class/android_usb/android0
+    if [ -r /system/build.prop ]; then
+        m=$(sed -n 's/^ro\.product\.manufacturer=//p' /system/build.prop | head -n 1)
+        p=$(sed -n 's/^ro\.product\.model=//p' /system/build.prop | head -n 1)
+        [ -n "$m" ] && manufacturer=$m
+        [ -n "$p" ] && product=$p
+    fi
+    # The FunctionFS instance behind the "ffs" function is the one mounted as "adb".
+    [ -e $A/f_ffs/aliases ] && echo adb > $A/f_ffs/aliases
+    if [ -d $A/f_rndis ]; then
+        net=rndis
+        iface=rndis0
+    fi
+}
+
+case $stack in
+    configfs) prepare_configfs ;;
+    android)  prepare_android ;;
+esac
+
+# FunctionFS for adbd, mounted once and kept across adbd restarts and mode changes: adbd reopens
+# ep0 on the same mount. Never mount it twice: the 4.14 msm kernel (hoki) oopses on the second
+# mount of an instance instead of refusing it. Some kernels refuse the uid/gid options of
+# adbd-functionfs.sh; mount plainly then.
+if [ $stack != none ] && ! mountpoint -q $FFS; then
+    /usr/sbin/adbd-functionfs.sh || mount -t functionfs adb $FFS || log "cannot mount FunctionFS"
+fi
+
+{
+    printf '[android]\nidVendor = 0x18D1\niManufacturer = %s\niProduct = %s\n' \
+        "$manufacturer" "$product"
+    case $stack in
+        configfs)
+            printf '\n[configfs]\ngadget_base_directory = %s\nfunction_mtp = ffs.adb\n' $G
+            [ $net != none ] && printf 'function_rndis = %s.usb0\n' $net
+            ;;
+        android)
+            # Tell a pc from a charger by the gadget's own state as well as by the power
+            # supply. Some kernels (Asus, CONFIG_CHARGER_ASUS) report a charging downstream
+            # port, which every hub port with charging support is, as "ac" online and "usb"
+            # offline: usb-moded saw no pc and the watch stayed in its charging fallback behind
+            # any hub. With tracking, a configured android_usb gadget counts as a pc connection.
+            printf '\n[udev]\nandroid_tracking = 1\n'
+            ;;
+    esac
+    [ -n "$iface" ] && printf '\n[network]\ninterface = %s\n' $iface
+    [ $stack = configfs ] && [ $net != none ] && printf '\n[usbmode]\nmode = developer_mode\n'
+} > $R/asteroid-stack.ini
+
+# Read by adbd's start, and by tools that need to know usb-moded owns the gadget.
+printf 'USB_MODED_STACK=%s\nUSB_MODED_NET=%s\n' $stack $net > $R/asteroid-usb.conf
+log "stack $stack, network $net"
+exit 0
