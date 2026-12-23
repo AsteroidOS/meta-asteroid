@@ -41,3 +41,22 @@ do_install:append() {
 
 FILES:${PN} += "${systemd_system_unitdir}"
 FILES:${PN} += "${@bb.utils.contains('PACKAGECONFIG', 'animated-gif', '/usr/share/psplash.gif', '', d)}"
+
+# A machine that sets MACHINE_DISPLAY_WIDTH (panel width in pixels) gets a boot
+# GIF made for it at build time from asteroid-media's lossless frames, with the
+# logo at 0.55 of the panel width. Without it the 280 px GIF above is installed.
+PSPLASH_GIF_SIZE = "${@int(int(d.getVar('MACHINE_DISPLAY_WIDTH')) * 0.55 + 0.5) if d.getVar('MACHINE_DISPLAY_WIDTH') else ''}"
+ASTEROID_MEDIA_URI = "git://github.com/AsteroidOS/asteroid-media.git;protocol=https;branch=main;name=media;destsuffix=asteroid-media"
+SRC_URI += "${@d.getVar('ASTEROID_MEDIA_URI') if d.getVar('PSPLASH_GIF_SIZE') else ''}"
+SRCREV_media = "0cceb9064ae1d673c76fb508936d7d99c6c94208"
+SRCREV_FORMAT = "default_media"
+inherit ${@'python3native' if d.getVar('MACHINE_DISPLAY_WIDTH') else ''}
+DEPENDS += "${@'python3-pillow-native' if d.getVar('MACHINE_DISPLAY_WIDTH') else ''}"
+
+do_install:append() {
+    if [ -n "${PSPLASH_GIF_SIZE}" ]; then
+        ${PYTHON} ${UNPACKDIR}/asteroid-media/bootsplash/shutter-animation/make-psplash-gif.py \
+            ${UNPACKDIR}/asteroid-media/bootsplash/shutter-animation/400px-lossless-frames \
+            ${PSPLASH_GIF_SIZE} ${D}/usr/share/psplash.gif
+    fi
+}
