@@ -6,6 +6,7 @@ LIC_FILES_CHKSUM = "file://LICENSE;md5=5f30f0716dfdd0d91eb439ebec522ec2"
 SRC_URI = "gitsm://github.com/sailfishos/usb-moded.git;protocol=https;branch=master \
            file://0001-Correct-rndis-configfs-function-name.patch \
            file://0001-Keep-the-udev-watch-when-a-message-does-not-pass-the.patch \
+           file://0002-udev-Let-android_usb-tracking-only-report-a-connecti.patch \
            file://usb-moded.service \
            file://com.meego.usb_moded.service \
            file://udhcp-daemon.service \
