@@ -13,7 +13,7 @@ SRC_URI = "gitsm://github.com/sailfishos/usb-moded.git;protocol=https;branch=mas
            file://usb-moded \
            file://init_ffs \
            file://init_gfs"
-SRCREV = "4b7da5afee06332ac175a5b2772a55e416756f74"
+SRCREV = "454cbddc6cbb7276a9090be2736ca90ca94aa75a"
 PR = "r1"
 PV = "+git${SRCPV}"
 
