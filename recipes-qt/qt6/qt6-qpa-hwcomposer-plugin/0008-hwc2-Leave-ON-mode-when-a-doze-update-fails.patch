@@ -1,0 +1,79 @@
+From 66d6878472bce73250e0e1e77c06c59fe6cc3bdc Mon Sep 17 00:00:00 2001
+From: FreddyMukkath <32348584+FreddyMukkath@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 23:53:01 +0000
+Subject: [PATCH] hwc2: Leave the doze workaround's ON mode when an update
+ fails
+
+With QPA_HWC2_FORCE_DOZE_UPDATE the display is switched to ON for each
+frame drawn while dozing and back to DOZE_SUSPEND after present. When
+validate or acceptChanges fails, present() returned early and the
+display stayed in ON until the next frame or wake-up. Return to
+DOZE_SUSPEND on those paths too.
+
+The display can be woken while such a frame is drawn, because
+sleepDisplay() runs on another thread. As before, look at isDozing()
+again at the end of the update, and leave the display ON if it was woken.
+
+Checked: present() against a fake display that refuses the update at each
+step, or is woken at the start or in the middle of it. Builds with the
+AsteroidOS SDK (Qt 6.11.3) for rubyfish.
+
+Upstream-Status: Inappropriate [builds on 0001-Add-ambient-mode-display-support.patch, which is AsteroidOS-only]
+---
+ hwcomposer/hwcomposer_backend_v20.cpp | 17 +++++++++++++----
+ 1 file changed, 13 insertions(+), 4 deletions(-)
+
+diff --git a/hwcomposer/hwcomposer_backend_v20.cpp b/hwcomposer/hwcomposer_backend_v20.cpp
+index db25e02..8f6985b 100644
+--- a/hwcomposer/hwcomposer_backend_v20.cpp
++++ b/hwcomposer/hwcomposer_backend_v20.cpp
+@@ -175,26 +175,37 @@ void HWC2Window::present(HWComposerNativeWindowBuffer *buffer)
+ 
+     // Some devices don't support updating the display while it's in doze mode,
+     // transition the display temporarily on to update it.
+-    if (m_dozeWorkaround && m_backend->isDozing()) {
++    const bool dozeUpdate = m_dozeWorkaround && m_backend->isDozing();
++    if (dozeUpdate) {
+         hwc2_compat_display_set_power_mode(hwcDisplay, HWC2_POWER_MODE_ON);
+     }
++    // The display can be woken while this frame is drawn (sleepDisplay() runs on another thread),
++    // so look again before going back to DOZE_SUSPEND, and leave a woken display on.
++    const auto finishDozeUpdate = [&]() {
++        if (dozeUpdate)
++            hwc2_compat_display_set_power_mode(hwcDisplay, m_backend->isDozing()
++                    ? HWC2_POWER_MODE_DOZE_SUSPEND : HWC2_POWER_MODE_ON);
++    };
+ 
+     error = hwc2_compat_display_validate(hwcDisplay, &numTypes,
+                                                     &numRequests);
+     if (error != HWC2_ERROR_NONE && error != HWC2_ERROR_HAS_CHANGES) {
+         qDebug("prepare: validate failed for display %d: %d", displayId, error);
++        finishDozeUpdate();
+         return;
+     }
+ 
+     if (numTypes || numRequests) {
+         qDebug("prepare: validate required changes for display %d: %d",
+                displayId, error);
++        finishDozeUpdate();
+         return;
+     }
+ 
+     error = hwc2_compat_display_accept_changes(hwcDisplay);
+     if (error != HWC2_ERROR_NONE) {
+         qDebug("prepare: acceptChanges failed: %d", error);
++        finishDozeUpdate();
+         return;
+     }
+ 
+@@ -222,9 +233,7 @@ void HWC2Window::present(HWComposerNativeWindowBuffer *buffer)
+ 
+     setFenceBufferFd(buffer, presentFence);
+ 
+-    if (m_dozeWorkaround && m_backend->isDozing()) {
+-        hwc2_compat_display_set_power_mode(hwcDisplay, HWC2_POWER_MODE_DOZE_SUSPEND);
+-    }
++    finishDozeUpdate();
+ }
+ 
+ int HwComposerBackend_v20::composerSequenceId = 0;
