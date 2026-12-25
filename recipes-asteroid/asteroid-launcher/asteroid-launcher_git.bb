@@ -9,7 +9,6 @@ SRC_URI = "git://github.com/AsteroidOS/asteroid-launcher.git;protocol=https;bran
     file://asteroid-launcher-precondition \
     file://qt6-hidpi.conf \
     file://Notifications/"
-SRC_URI:append:hybris-machine = " file://asteroid-launcher-precondition-hybris "
 SRCREV = "7333a98e267aed22d341d62f7338e351a4d09b2c"
 PV = "2.1+204+git"
 PE = "1"
@@ -36,7 +35,6 @@ DEPENDS += " \
     nemo-keepalive \
     dsme \
 "
-RDEPENDS:${PN}:append:hybris-machine = " qt6-qpa-hwcomposer-plugin "
 
 RDEPENDS:${PN} += "qtdeclarative-qmlplugins qml-asteroid mce-qt6 qtwayland-plugins nemo-qml-plugin-configuration asteroid-wallpapers asteroid-launcher-configs"
 FILES:${PN} += "/usr/share/asteroid-launcher/ /usr/share/lipstick/ /usr/lib/systemd/user/ /usr/share/translations/ /usr/lib/systemd/user/default.target.wants/ /usr/bin/ ${localstatedir}/lib/environment/compositor/ /home/ceres/.local/share/system/privileged/Notifications"
@@ -56,11 +54,6 @@ do_install:append() {
 
     install -d ${D}/home/ceres/.local/share/system/privileged/Notifications/
     cp -r ${UNPACKDIR}/Notifications/* ${D}/home/ceres/.local/share/system/privileged/Notifications/
-}
-
-do_install:append:hybris-machine() {
-    # On hybris machines, the launcher must run only after Android has started
-    install -m 0755 ${UNPACKDIR}/asteroid-launcher-precondition-hybris ${D}/usr/bin/asteroid-launcher-precondition
 }
 
 pkg_postinst:${PN}() {

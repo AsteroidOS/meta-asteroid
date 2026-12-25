@@ -33,3 +33,5 @@ do_install:append:hybris-machine() {
 }
 
 FILES:${PN} += "/usr/share/qt6/keymaps/keys.qmap"
+
+RDEPENDS:${PN}:append:hybris-machine = " qt6-qpa-hwcomposer-plugin"
