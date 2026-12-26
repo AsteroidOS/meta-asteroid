@@ -35,9 +35,6 @@ do_configure:prepend() {
     # We never ship the unit tests; don't build them (avoids buildpaths QA
     # warnings from TMPDIR references baked into the test binaries).
     sed -i '/^[[:space:]]*tests[[:space:]]*\\$/d' "${S}/sensorfw.pro"
-}
-
-do_configure:prepend:hybris-machine() {
     sed -i 's:-L/usr/lib ::' "${S}/core/hybris.pro"
 }
 
@@ -45,10 +42,6 @@ do_install:append() {
     install -d ${D}/etc/sensorfw/ ${D}${systemd_system_unitdir}/multi-user.target.wants/
     install -m 644 ${UNPACKDIR}/sensorfwd.service ${D}${systemd_system_unitdir}/sensorfwd.service
     ln -s ../sensorfwd.service ${D}${systemd_system_unitdir}/multi-user.target.wants/
-}
-
-do_install:append:hybris-machine() {
-    cp ${S}/config/sensord-hybris.conf ${D}/etc/sensorfw/primaryuse.conf
 }
 
 DEPENDS += "qtbase"
