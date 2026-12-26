@@ -5,8 +5,7 @@ SRC_URI += " file://0003-EGL-only-query-graphics-reset-status-for-robust-cont.pa
 
 PACKAGECONFIG:append = " gles2 sql-sqlite glib fontconfig "
 
-# Remove dependencies to mesa on hybris-based machines
-PACKAGECONFIG:remove:hybris-machine = " tests widgets gl gbm kms "
+PACKAGECONFIG:remove:class-target = "widgets"
 
 PACKAGES =+ "${PN}-eglfs-kms"
 FILES:${PN}-eglfs-kms = " \
