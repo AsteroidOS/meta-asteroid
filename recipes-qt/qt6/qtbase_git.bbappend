@@ -8,6 +8,12 @@ PACKAGECONFIG:append = " gles2 sql-sqlite glib fontconfig "
 # Remove dependencies to mesa on hybris-based machines
 PACKAGECONFIG:remove:hybris-machine = " tests widgets gl gbm kms "
 
+PACKAGES =+ "${PN}-eglfs-kms"
+FILES:${PN}-eglfs-kms = " \
+    ${QT6_INSTALL_LIBDIR}/libQt6EglFsKms*${SOLIBS} \
+    ${QT6_INSTALL_PLUGINSDIR}/egldeviceintegrations/libqeglfs-kms*.so \
+"
+
 QT_CONFIG_FLAGS += "--no-feature-getentropy"
 
 QT_CONFIG_FLAGS += "-no-qpa-platform-guard ${@bb.utils.contains('DISTRO_FEATURES', 'ld-is-gold', '-use-gold-linker', '-no-use-gold-linker', d)}"
