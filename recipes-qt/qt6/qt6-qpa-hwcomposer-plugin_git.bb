@@ -23,6 +23,8 @@ S = "${UNPACKDIR}/${BB_GIT_DEFAULT_DESTSUFFIX}/hwcomposer"
 
 inherit qt6-qmake pkgconfig
 
+EXTRA_QMAKEVARS_PRE += "DEFINES+=QT_EGL_NO_X11"
+
 # WARNING: The recipe qt5-qpa-hwcomposer-plugin is trying to install files into a shared area when those files already exist. Those files and their manifest location are:
 #   /OE/build/owpb/webos-ports/tmp-eglibc/sysroots/tenderloin/usr/lib/cmake/Qt5Gui/Qt5Gui_QEglFSIntegrationPlugin.cmake
 #   Matched in manifest-tenderloin-qtbase.populate_sysroot
