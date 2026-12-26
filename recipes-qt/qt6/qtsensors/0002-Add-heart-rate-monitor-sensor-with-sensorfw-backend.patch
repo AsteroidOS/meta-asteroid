@@ -307,7 +307,7 @@ index 00000000..8cd0c11f
 +    Construct the sensor as a child of \a parent.
 +*/
 +QHrmSensor::QHrmSensor(QObject *parent)
-+    : QSensor(QHrmSensor::sensorType, parent)
++    : QSensor(QHrmSensor::sensorType, *new QHrmSensorPrivate, parent)
 +{
 +}
 +
@@ -458,7 +458,7 @@ index 00000000..11cf72c9
 +// We mean it.
 +//
 +
-+#include <QtCore/private/qglobal_p.h>
++#include "qsensor_p.h"
 +
 +QT_BEGIN_NAMESPACE
 +
@@ -473,7 +473,7 @@ index 00000000..11cf72c9
 +    int bpm;
 +};
 +
-+class QHrmSensorPrivate
++class QHrmSensorPrivate : public QSensorPrivate
 +{
 +public:
 +    QHrmSensorPrivate()
