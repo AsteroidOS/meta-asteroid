@@ -5,12 +5,12 @@ LIC_FILES_CHKSUM = "file://src/qmlbooster.cpp;beginline=1;endline=18;md5=7e2bc27
 
 SRC_URI = "git://github.com/AsteroidOS/mapplauncherd-booster-asteroid.git;protocol=https;branch=main"
 SRCREV = "40f3ce8e479678b4fdb275982dc53bd0835ea884"
-PR = "r2"
+PR = "r3"
 PV = "+git${SRCPV}"
 inherit qt6-qmake
 
 DEPENDS += "mapplauncherd mapplauncherd-qt qtdeclarative qtbase"
-RDEPENDS:${PN} += "mapplauncherd qtsensors-qmlplugins"
+RDEPENDS:${PN} += "mapplauncherd qtsensors-qmlplugins asteroid-virtualkeyboard"
 
 do_configure:prepend() {
     sed -i "s@INCLUDEPATH += /usr/include/applauncherd/@INCLUDEPATH += ${STAGING_INCDIR}/applauncherd ${STAGING_INCDIR}/mdeclarativecache6/@" ${S}/booster-asteroid.pro
@@ -25,6 +25,8 @@ do_install:append() {
     install -d ${D}/var/lib/environment/mapplauncherd
     echo "QT_QPA_PLATFORM=wayland-egl" > ${D}/var/lib/environment/mapplauncherd/asteroid-qt6.conf
     echo "QT_IM_MODULE=qtvirtualkeyboard" >> ${D}/var/lib/environment/mapplauncherd/asteroid-qt6.conf
+    echo "QT_VIRTUALKEYBOARD_STYLE=watch" >> ${D}/var/lib/environment/mapplauncherd/asteroid-qt6.conf
+    echo "QT_VIRTUALKEYBOARD_LAYOUT_PATH=/usr/share/asteroid-virtualkeyboard/layouts" >> ${D}/var/lib/environment/mapplauncherd/asteroid-qt6.conf
     echo "QT_WAYLAND_DISABLE_WINDOWDECORATION=1" >> ${D}/var/lib/environment/mapplauncherd/asteroid-qt6.conf
 }
 
