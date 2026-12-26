@@ -1,7 +1,5 @@
 FILESEXTRAPATHS:prepend := "${THISDIR}/${PN}:"
 SRC_URI += "file://random-seed-credit.conf"
-SRC_URI:append:hybris-machine = " file://50-video.rules \
-                  file://65-android.rules"
 
 do_install:append() {
     # Enables auto-login for ceres
@@ -11,12 +9,6 @@ do_install:append() {
 
     install -d ${D}${systemd_system_unitdir}/systemd-random-seed.service.d
     install -m 0644 ${UNPACKDIR}/random-seed-credit.conf ${D}${systemd_system_unitdir}/systemd-random-seed.service.d/credit.conf
-}
-
-do_install:append:hybris-machine() {
-    # Setup udev rules for the rights of Android and graphic cards specific devices
-    install -m 0644 ${UNPACKDIR}/50-video.rules ${D}${sysconfdir}/udev/rules.d/50-video.rules
-    install -m 0644 ${UNPACKDIR}/65-android.rules ${D}${sysconfdir}/udev/rules.d/65-android.rules
 }
 
 PACKAGECONFIG:append = " pam"
