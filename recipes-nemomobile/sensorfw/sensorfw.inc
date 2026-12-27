@@ -14,9 +14,9 @@ SRC_URI = "git://github.com/sailfishos/sensorfw.git;protocol=https;branch=master
            file://0008-Add-blood-oxygen-saturation-SpO2-sensor-with-hybris-.patch \
            file://0009-hybrisadaptor-Do-not-block-sensorfwd-exit-in-android.patch \
            file://sensorfwd.service"
-SRCREV = "0.15.1"
-PR = "r3"
-PV = "+git${SRCPV}"
+SRCREV = "0.15.2"
+PE = "1"
+PV = "0.15.2+git${SRCPV}"
 B = "${S}"
 
 # Avoid potential renaming of the ipk.

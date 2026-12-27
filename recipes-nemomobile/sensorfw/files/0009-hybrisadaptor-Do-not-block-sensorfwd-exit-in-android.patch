@@ -20,17 +20,14 @@ as before.
 Upstream-Status: Submitted [https://github.com/sailfishos/sensorfw/pull/41]
 Co-Authored-By: Claude Code <noreply@anthropic.com>
 ---
- core/hybrisadaptor.cpp | 15 +++++++--------
- 1 file changed, 7 insertions(+), 8 deletions(-)
-
-diff --git a/core/hybrisadaptor.cpp b/core/hybrisadaptor.cpp
-index 2c875ef..331c8c3 100644
---- a/core/hybrisadaptor.cpp
-+++ b/core/hybrisadaptor.cpp
-@@ -652,14 +652,13 @@ void HybrisManager::cleanup()
-     delete[] m_sensorArray;
-     m_sensorArray = NULL;
- #else
+diff --git a/core/hybrisbackend_hal.cpp b/core/hybrisbackend_hal.cpp
+index 7727cc8..e52db16 100644
+--- a/core/hybrisbackend_hal.cpp
++++ b/core/hybrisbackend_hal.cpp
+@@ -50,14 +50,13 @@ HybrisBackendHal::HybrisBackendHal(HybrisManager *manager)
+ 
+ HybrisBackendHal::~HybrisBackendHal()
+ {
 -    if (m_halDevice) {
 -        qCInfo(lcSensorFw) << "close sensor device";
 -        int errorCode = sensors_close_1(m_halDevice);
@@ -42,13 +39,12 @@ index 2c875ef..331c8c3 100644
 +    /* This is executed only when sensorfwd is about to exit. The event
 +     * reader thread may have been cancelled while it was holding locks
 +     * internal to the android hal, in which case sensors_close() would
-+     * block forever. All sensors have already been stopped above, and
-+     * the rest gets released on process exit -> leave the device open.
++     * block forever. All sensors have already been stopped, and the rest
++     * gets released on process exit -> leave the device open.
 +     */
 +    m_halDevice = NULL;
- #endif
+ }
  
-     delete[] m_sensorState;
+ void HybrisBackendHal::initialize()
 -- 
 2.43.0
-
