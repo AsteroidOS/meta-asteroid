@@ -1,0 +1,118 @@
+From: moWerk <mo@mowerk.net>
+Subject: [PATCH] alive: fit the animation to the panel
+
+An image that runs on several panels carries one GIF per panel, named
+psplash-<width>x<height>.gif. Load the one matching the framebuffer, or
+psplash.gif if there is none. The GIF is now loaded after the framebuffer is
+opened, since its size picks the file.
+
+PSPLASH_ALIVE_Y_OFFSET moves the animation down, so a round face whose bottom
+is cut off by the panel shows it at the centre of the face.
+
+Upstream-Status: Inappropriate [AsteroidOS specific, extends 0001]
+---
+diff --git a/psplash-alive.c b/psplash-alive.c
+index aa6ca26..a86c6cb 100644
+--- a/psplash-alive.c
++++ b/psplash-alive.c
+@@ -36,18 +36,33 @@ static struct frame *frames_head = NULL;
+ static gd_GIF *gif = NULL;
+ 
+ #define PSPLASH_ALIVE_IMAGE "/usr/share/psplash.gif"
++#define PSPLASH_ALIVE_PANEL_IMAGE "/usr/share/psplash-%dx%d.gif"
+ 
+-int psplash_alive_load(void)
++/* Moves the animation down, e.g. to the centre of a round face whose bottom
++ * is cut off by the panel. */
++#ifndef PSPLASH_ALIVE_Y_OFFSET
++#define PSPLASH_ALIVE_Y_OFFSET 0
++#endif
++
++/* An image built for several panels carries one GIF per panel, named after
++ * the panel's resolution; psplash.gif is the fallback. */
++int psplash_alive_load(PSplashFB *fb)
+ {
+-	gif = gd_open_gif(PSPLASH_ALIVE_IMAGE);
++	char path[64];
++
++	snprintf(path, sizeof(path), PSPLASH_ALIVE_PANEL_IMAGE, fb->width, fb->height);
++	if (access(path, R_OK) != 0)
++		snprintf(path, sizeof(path), "%s", PSPLASH_ALIVE_IMAGE);
++
++	gif = gd_open_gif(path);
+ 	if (!gif) {
+-      	fprintf(stderr, "alive: Can't open file \"%s\"\n", PSPLASH_ALIVE_IMAGE);
++		fprintf(stderr, "alive: Can't open file \"%s\"\n", path);
+ 		return -1;
+ 	}
+ 
+ #if DEBUG
+ 	fprintf(stderr, "alive: Loaded GIF from file \"%s\" (width = %d, height = %d)\n",
+-		PSPLASH_ALIVE_IMAGE, gif->width, gif->height);
++		path, gif->width, gif->height);
+ #endif
+ 
+ 	return 0;
+@@ -166,7 +181,7 @@ int psplash_alive_frame_render(PSplashFB *fb)
+ 		gif->width,
+ 		gif->height,
+ 		fb->width / 2 - gif->width / 2,
+-		fb->height / 2 - gif->height / 2
++		fb->height / 2 - gif->height / 2 + PSPLASH_ALIVE_Y_OFFSET
+ 	);
+ 
+ 	return 0;
+diff --git a/psplash-alive.h b/psplash-alive.h
+index 599579d..8ffd8a3 100644
+--- a/psplash-alive.h
++++ b/psplash-alive.h
+@@ -22,7 +22,7 @@
+ 
+ #ifdef PSPLASH_ENABLE_ANIMATED_GIF
+ 
+-int psplash_alive_load(void);
++int psplash_alive_load(PSplashFB *fb);
+ int psplash_alive_init(void);
+ unsigned int psplash_alive_frame_duration_ms(void);
+ int psplash_alive_frame_render(PSplashFB *fb);
+@@ -32,7 +32,7 @@ int psplash_alive_destroy(void);
+ 
+ #else
+ 
+-static inline int psplash_alive_load(void)
++static inline int psplash_alive_load(PSplashFB *fb)
+ {
+ 	return 0;
+ }
+diff --git a/psplash.c b/psplash.c
+index c27f6b0..96fc10c 100644
+--- a/psplash.c
++++ b/psplash.c
+@@ -352,11 +352,6 @@ main (int argc, char** argv)
+       exit(-1);
+   }
+ 
+-#ifdef PSPLASH_ENABLE_ANIMATED_GIF
+-	if (psplash_alive_load())
+-		exit(-1);
+-#endif
+-
+   if (!disable_console_switch)
+     psplash_console_switch ();
+ 
+@@ -366,6 +361,15 @@ main (int argc, char** argv)
+ 	  goto fb_fail;
+     }
+ 
++#ifdef PSPLASH_ENABLE_ANIMATED_GIF
++  if (psplash_alive_load(fb))
++    {
++	  psplash_fb_destroy (fb);
++	  ret = -1;
++	  goto fb_fail;
++    }
++#endif
++
+ #ifdef HAVE_SYSTEMD
+   sd_notify(0, "READY=1");
+ #endif
