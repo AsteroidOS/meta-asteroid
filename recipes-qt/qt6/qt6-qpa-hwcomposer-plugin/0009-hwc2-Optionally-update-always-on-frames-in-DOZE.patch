@@ -1,0 +1,72 @@
+From da7b65dac25b82fab76fd05a85798de5887d3910 Mon Sep 17 00:00:00 2001
+From: FreddyMukkath <32348584+FreddyMukkath@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 23:53:20 +0000
+Subject: [PATCH] hwc2: Optionally update always-on frames in DOZE instead of
+ ON
+
+With QPA_HWC2_FORCE_DOZE_UPDATE the plugin switches the display to ON
+for every frame drawn while dozing. On the TicWatch Pro 3 Ultra
+(rubyfish, ICNA3310 panel, msm mdss) the kernel turns the panel's idle
+mode on in both doze states (LP1 and LP2), and ON takes it out of idle
+mode and back for every frame (DCS 0x38, then 0x39). That shows as a
+brief blink at every always-on update, once or twice a minute.
+
+QPA_HWC2_DOZE_UPDATE_MODE=doze updates in HWC2_POWER_MODE_DOZE instead.
+The panel stays in idle mode and the frame still reaches it. Without
+the variable nothing changes, so devices that need ON keep it.
+
+Checked with the first version of this patch, which lacked the wake-up check
+now in the previous one, on a TicWatch Pro 3 Ultra with AsteroidOS nightly 20261130,
+plugin built with the SDK and loaded by the launcher through
+QT_PLUGIN_PATH:
+- the kernel log shows 0 idle-mode switches over several minute changes
+  in always-on, against one off/on pair per frame with the stock plugin;
+- every minute update reaches the panel (mdp vsync count +1 each), and
+  no validate failures (without QPA_HWC2_FORCE_DOZE_UPDATE every update
+  fails with "validate failed for display 0: 2");
+- the blink is gone by eye.
+- A stock-mode build from the same tree has the same dynamic symbols and
+  libraries as the watch's plugin.
+This version: present() against a fake display, as in the previous patch, and a
+build with the SDK.
+Not checked: this version on a watch; other HWC2 watches (hoki also sets
+QPA_HWC2_FORCE_DOZE_UPDATE); a full image build with bitbake.
+
+Upstream-Status: Inappropriate [builds on 0001-Add-ambient-mode-display-support.patch, which is AsteroidOS-only]
+---
+ hwcomposer/hwcomposer_backend_v20.cpp | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/hwcomposer/hwcomposer_backend_v20.cpp b/hwcomposer/hwcomposer_backend_v20.cpp
+index 8f6985b..f5fb655 100644
+--- a/hwcomposer/hwcomposer_backend_v20.cpp
++++ b/hwcomposer/hwcomposer_backend_v20.cpp
+@@ -119,6 +119,7 @@ class HWC2Window : public HWComposerNativeWindow
+         bool m_syncBeforeSet;
+         HwComposerBackend_v20 *m_backend;
+         bool m_dozeWorkaround;
++        int m_dozeUpdateMode;
+     protected:
+         void present(HWComposerNativeWindowBuffer *buffer);
+ 
+@@ -145,6 +146,11 @@ HWC2Window::HWC2Window(unsigned int width, unsigned int height,
+     setBufferCount(bufferCount);
+     m_syncBeforeSet = qEnvironmentVariableIsSet("QPA_HWC_SYNC_BEFORE_SET");
+     m_dozeWorkaround = qEnvironmentVariableIsSet("QPA_HWC2_FORCE_DOZE_UPDATE");
++    // Power mode used for the doze workaround's update. ON takes a panel out of its low-power
++    // idle mode for every always-on frame, which shows as a blink on some AMOLED panels.
++    // QPA_HWC2_DOZE_UPDATE_MODE=doze updates in DOZE instead, where the panel can stay in idle mode.
++    m_dozeUpdateMode = qgetenv("QPA_HWC2_DOZE_UPDATE_MODE") == "doze"
++            ? HWC2_POWER_MODE_DOZE : HWC2_POWER_MODE_ON;
+ }
+ 
+ HWC2Window::~HWC2Window()
+@@ -177,7 +183,7 @@ void HWC2Window::present(HWComposerNativeWindowBuffer *buffer)
+     // transition the display temporarily on to update it.
+     const bool dozeUpdate = m_dozeWorkaround && m_backend->isDozing();
+     if (dozeUpdate) {
+-        hwc2_compat_display_set_power_mode(hwcDisplay, HWC2_POWER_MODE_ON);
++        hwc2_compat_display_set_power_mode(hwcDisplay, m_dozeUpdateMode);
+     }
+     // The display can be woken while this frame is drawn (sleepDisplay() runs on another thread),
+     // so look again before going back to DOZE_SUSPEND, and leave a woken display on.
