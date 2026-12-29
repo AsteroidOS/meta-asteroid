@@ -1,5 +1,5 @@
 SUMMARY = "Asteroid's virtual keyboard"
-HOMEPAGE = "https://github.com/beroset/asteroid-virtualkeyboard.git"
+HOMEPAGE = "https://github.com/AsteroidOS/asteroid-virtualkeyboard"
 LICENSE = "GPL-3.0-only"
 LIC_FILES_CHKSUM = "file://LICENSE;md5=1ebbd3e34237af26da5dc08a4e440464"
 
@@ -11,4 +11,6 @@ inherit qt6-cmake
 
 DEPENDS += "qml-asteroid qttools-native qtdeclarative-native"
 
-FILES:${PN} += "/usr/lib/qml/QtQuick/VirtualKeyboard/Styles/watch/"
+RDEPENDS:${PN} += "qml-asteroid qtvirtualkeyboard-qmlplugins qtsvg-plugins"
+
+FILES:${PN} += "/usr/lib/qml/QtQuick/VirtualKeyboard/Styles/watch/ ${datadir}/asteroid-virtualkeyboard"
