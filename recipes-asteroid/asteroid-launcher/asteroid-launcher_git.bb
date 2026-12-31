@@ -9,8 +9,8 @@ SRC_URI = "git://github.com/AsteroidOS/asteroid-launcher.git;protocol=https;bran
     file://asteroid-launcher-precondition \
     file://qt6-hidpi.conf \
     file://Notifications/"
-SRCREV = "7333a98e267aed22d341d62f7338e351a4d09b2c"
-PV = "2.1+204+git"
+SRCREV = "c0a8809db0dc119d0fc1351c5acea5fc30d96979"
+PV = "2.1+222+git"
 PE = "1"
 PR = "r1"
 inherit qt6-cmake pkgconfig asteroid-users
