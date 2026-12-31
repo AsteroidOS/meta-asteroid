@@ -34,6 +34,6 @@ do_install:append:hybris-machine() {
 
 FILES:${PN} += "/usr/share/qt6/keymaps/keys.qmap"
 
-GL_PLATFORM = "qtbase-eglfs-kms"
+GL_PLATFORM = "qtbase-eglfs-kms virtual-libegl-icd"
 GL_PLATFORM:hybris-machine = "qt6-qpa-hwcomposer-plugin"
 RDEPENDS:${PN} += "${GL_PLATFORM}"
