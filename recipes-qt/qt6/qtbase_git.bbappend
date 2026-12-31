@@ -1,6 +1,7 @@
 FILESEXTRAPATHS:prepend := "${THISDIR}/qtbase:"
 SRC_URI += " file://0001-libhybris-egl-server-Fix-build.patch "
 SRC_URI += " file://0002-qplatforminputcontextfactory-Use-qtvirtualkeyboard-b.patch"
+SRC_URI += " file://0003-EGL-only-query-graphics-reset-status-for-robust-cont.patch"
 
 PACKAGECONFIG:append = " gles2 sql-sqlite glib fontconfig "
 
