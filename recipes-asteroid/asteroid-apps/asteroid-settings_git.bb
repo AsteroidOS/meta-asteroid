@@ -4,8 +4,8 @@ LICENSE = "GPL-3.0-only"
 LIC_FILES_CHKSUM = "file://LICENSE;md5=84dcc94da3adb52b53ae4fa38fe49e5d"
 
 SRC_URI = "git://github.com/AsteroidOS/asteroid-settings.git;protocol=https;branch=master"
-SRCREV = "20fd1bf46d0a35329b800b969fa638a11a2e15bc"
-PV = "2.1+101+git"
+SRCREV = "884a8cbd9db0f2407ea9789dc8fe48708d3379ba"
+PV = "2.1+115+git"
 
 require asteroid-app.inc
 
