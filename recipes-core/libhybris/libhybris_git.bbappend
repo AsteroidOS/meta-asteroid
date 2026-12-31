@@ -7,11 +7,12 @@ SRC_URI = "git://github.com/libhybris/libhybris;branch=master;protocol=https \
     file://0003-common-Keep-libhybris-common-loaded-until-exit.patch;patchdir=.. \
 "
 
-DEPENDS:append = " wayland "
+DEPENDS:append = " wayland libglvnd "
+PROVIDES = "${PN}"
 # --enable-property-cache answers Android property lookups from a
 # per-process cache, each value reused for up to 10 s, instead of asking init
 # over its socket each time. Android 8.0 and older use it.
-EXTRA_OECONF = "--with-android-headers=${STAGING_INCDIR}/android --enable-wayland --with-default-egl-platform=wayland --with-default-hybris-ld-library-path=/usr/libexec/hal-droid/system/lib:/vendor/lib:/system/lib --enable-property-cache"
+EXTRA_OECONF = "--with-android-headers=${STAGING_INCDIR}/android --enable-wayland --enable-glvnd --with-default-egl-platform=wayland --with-default-hybris-ld-library-path=/usr/libexec/hal-droid/system/lib:/vendor/lib:/system/lib --enable-property-cache"
 
 TARGET_CC_ARCH:remove = "-D_LARGEFILE_SOURCE -D_FILE_OFFSET_BITS=64 -D_TIME_BITS=64"
 INSANE_SKIP:append:pn-${PN} = "32bit-time"
@@ -24,6 +25,13 @@ INSANE_SKIP:append:pn-${PN} = "32bit-time"
 CFLAGS:append = " -Wno-implicit-function-declaration -Wno-int-conversion -Wno-incompatible-pointer-types"
 
 COMPATIBLE_MACHINE = ""
+
+do_install:append() {
+    rm -rf ${D}${includedir}/GLES ${D}${includedir}/GLES2 ${D}${includedir}/GLES3 ${D}${includedir}/KHR
+    rm -f ${D}${includedir}/EGL/eglmesaext.h ${D}${includedir}/EGL/egl.h ${D}${includedir}/EGL/eglext.h ${D}${includedir}/EGL/eglplatform.h
+}
+
+FILES:${PN} += "${datadir}/glvnd"
 
 do_configure:prepend() {
     sed -i "s@=\`\$PKG_CONFIG@=\$\{PKG_CONFIG_SYSROOT_DIR\}\`\$PKG_CONFIG@" ${S}/configure.ac

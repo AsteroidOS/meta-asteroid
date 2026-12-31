@@ -5,12 +5,6 @@ SERIAL_CONSOLE = "115200 ttyHSL0"
 
 QTWEBENGINE_SUPPORTED:forcevariable = "0"
 
-PREFERRED_PROVIDER_virtual/mesa = "libhybris"
-PREFERRED_PROVIDER_virtual/egl = "libhybris"
-PREFERRED_PROVIDER_virtual/libgles1 = "libhybris"
-PREFERRED_PROVIDER_virtual/libgles2 = "libhybris"
-PREFERRED_PROVIDER_virtual/libgles3 = "libhybris"
-
 PREFERRED_PROVIDER_virtual/android-headers = "android"
 PREFERRED_PROVIDER_virtual/android-system-image = "android"
 
