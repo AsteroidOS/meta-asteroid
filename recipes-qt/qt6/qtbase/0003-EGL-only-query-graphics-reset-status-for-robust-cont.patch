@@ -1,0 +1,68 @@
+From 3f651555fc9b921dc403cfd2a41c17677f7d9a8f Mon Sep 17 00:00:00 2001
+From: Alex Bu <alex.bu@qt.io>
+Date: Tue, 27 Oct 2026 13:31:14 +0200
+Subject: [PATCH] EGL: only query graphics reset status for robust contexts
+
+Since 28c41d8cf ("Support graphics reset notifications on EGL")
+QEGLPlatformContext unconditionally resolves glGetGraphicsResetStatusARB
+and calls it on every makeCurrent(). That is the desktop OpenGL name; on
+an OpenGL ES context the entry point is glGetGraphicsResetStatusEXT (or
+KHR / core in ES 3.2).
+
+With libglvnd, eglGetProcAddress() returns a dispatch stub for every gl*
+name libglvnd knows about. If the current vendor library does not
+implement the function, libGLdispatch routes it to a void no-op, so the
+caller reads an undefined return register. This happens for example with
+the Qualcomm Adreno GLES driver on a Dragonwing IQ8 EVK board, which
+only exports the core and EXT variants. Qt then interprets the garbage
+as a graphics reset, invalidates the context on every frame and the
+application never renders ("QRhiGles2: Context is lost").
+
+Resolve the function only once updateFormatFromGL() has confirmed that
+the context really has a LOSE_CONTEXT_ON_RESET strategy, i.e. the
+corresponding GL_ARB_robustness / GL_EXT_robustness extension is present
+and ResetNotification was requested, and use the entry point name that
+belongs to the context's API. Without a reset notification strategy the
+query is specified to always return GL_NO_ERROR anyway.
+
+Pick-to: 6.12
+Change-Id: I24e422c450de7ba283506a78a29ee7be922ff9f0
+Reviewed-by: Laszlo Agocs <laszlo.agocs@qt.io>
+
+Upstream-Status: Backport [https://github.com/qt/qtbase/commit/3f651555fc9b921dc403cfd2a41c17677f7d9a8f]
+---
+ .../opengl/platform/egl/qeglplatformcontext.cpp    | 14 ++++++++++++--
+ 1 file changed, 12 insertions(+), 2 deletions(-)
+
+diff --git a/src/gui/opengl/platform/egl/qeglplatformcontext.cpp b/src/gui/opengl/platform/egl/qeglplatformcontext.cpp
+index 3ec5afaf4c53..84515638b696 100644
+--- a/src/gui/opengl/platform/egl/qeglplatformcontext.cpp
++++ b/src/gui/opengl/platform/egl/qeglplatformcontext.cpp
+@@ -165,8 +165,6 @@ QEGLPlatformContext::QEGLPlatformContext(const QSurfaceFormat &format, QPlatform
+         return;
+     }
+ 
+-    m_getGraphicsResetStatus = reinterpret_cast<GLenum (QOPENGLF_APIENTRYP)()>(getProcAddress("glGetGraphicsResetStatusARB"));
+-
+     static const bool printConfig = qEnvironmentVariableIntValue("QT_QPA_EGLFS_DEBUG");
+     if (printConfig) {
+         qDebug() << "Created context for format" << format << "with config:";
+@@ -474,6 +472,18 @@ void QEGLPlatformContext::updateFormatFromGL()
+                     m_format.setOption(QSurfaceFormat::ResetNotification);
+             }
+         }
++        // Only query the reset status when the context actually has a reset notification
++        // strategy, and use the entry point matching the API. With libglvnd any gl* name
++        // resolves to a dispatch stub, and a vendor that does not implement it (e.g.
++        // glGetGraphicsResetStatusARB on an OpenGL ES context) ends up in a no-op that
++        // returns garbage, which would be mistaken for a graphics reset.
++        m_getGraphicsResetStatus = nullptr;
++        if (m_format.testOption(QSurfaceFormat::ResetNotification)) {
++            const char *resetStatusName = m_format.renderableType() == QSurfaceFormat::OpenGLES
++                    ? "glGetGraphicsResetStatusEXT"
++                    : "glGetGraphicsResetStatusARB";
++            m_getGraphicsResetStatus = reinterpret_cast<GLenum (QOPENGLF_APIENTRYP)()>(getProcAddress(resetStatusName));
++        }
+         runGLChecks();
+         eglMakeCurrent(prevDisplay, prevSurfaceDraw, prevSurfaceRead, prevContext);
+     } else {
