@@ -1,6 +1,7 @@
 FILESEXTRAPATHS:prepend := "${THISDIR}/connman:"
 SRC_URI += "file://settings \
             file://connman-dbus.conf"
+SRC_URI += "file://0002-service-Retry-Wi-Fi-services-that-failed-to-associat.patch"
 
 do_install:append() {
     install -d ${D}/var/lib/connman/
