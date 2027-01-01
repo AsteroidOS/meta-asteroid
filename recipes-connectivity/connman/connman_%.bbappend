@@ -8,3 +8,6 @@ do_install:append() {
     install -d ${D}/etc/dbus-1/system.d/
     install -m 644 ${UNPACKDIR}/connman-dbus.conf ${D}/etc/dbus-1/system.d/connman.conf
 }
+
+PACKAGECONFIG:append = " 3g"
+PACKAGECONFIG[3g] = "--enable-ofono,--disable-ofono"
